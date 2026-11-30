@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { SearchX } from 'lucide-react'
 import { useTheme } from '../context/ThemeContext'
 import { useCart } from '../context/CartContext'
@@ -170,10 +171,18 @@ export function MenuPage() {
           )}
 
           {/* Subtle editorial footer */}
-          <footer className="mt-12 pt-6 border-t border-black/8 text-center text-xs opacity-55 space-y-1">
+          <footer className="mt-12 pt-6 border-t border-black/8 text-center text-xs opacity-60 space-y-1.5">
             <p className="font-semibold">{store.name}</p>
             <p>
               {store.schedule} · {store.instagram}
+            </p>
+            <p className="pt-1">
+              <Link
+                to="/admin"
+                className="underline underline-offset-4 hover:opacity-100"
+              >
+                Panel de administración
+              </Link>
             </p>
           </footer>
         </main>

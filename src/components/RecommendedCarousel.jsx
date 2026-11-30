@@ -34,12 +34,18 @@ export function RecommendedCarousel({ products, onSelectProduct }) {
 
       <div className="flex gap-3 overflow-x-auto no-scrollbar px-4 sm:px-5 pb-2 snap-x snap-mandatory">
         {recommended.map((product) => {
+          const isSoldOut = product.available === false
           const qty = getProductQuantity(product.id)
           return (
             <article
               key={product.id}
-              onClick={() => onSelectProduct(product)}
-              className={`group shrink-0 w-56 sm:w-60 snap-start overflow-hidden border border-black/8 shadow-xs transition-transform active:scale-[0.98] cursor-pointer flex flex-col ${shapeClasses.card}`}
+              onClick={() => !isSoldOut && onSelectProduct(product)}
+              aria-disabled={isSoldOut}
+              className={`group shrink-0 w-56 sm:w-60 snap-start overflow-hidden border border-black/8 shadow-xs transition-transform flex flex-col ${shapeClasses.card} ${
+                isSoldOut
+                  ? 'grayscale opacity-65 cursor-not-allowed'
+                  : 'active:scale-[0.98] cursor-pointer'
+              }`}
               style={{ backgroundColor: theme.cardBgColor }}
             >
               <div className="relative h-32 w-full overflow-hidden">
@@ -47,29 +53,43 @@ export function RecommendedCarousel({ products, onSelectProduct }) {
                   src={product.image}
                   alt={product.name}
                   loading="lazy"
-                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                  className={`h-full w-full object-cover ${
+                    isSoldOut
+                      ? ''
+                      : 'transition-transform duration-300 group-hover:scale-105'
+                  }`}
                 />
-                {product.badge && (
-                  <span
-                    className={`absolute top-2.5 left-2.5 px-2 py-0.5 text-[11px] font-semibold shadow-xs ${shapeClasses.badge}`}
-                    style={{
-                      backgroundColor: theme.cardBgColor,
-                      color: theme.textColor,
-                    }}
-                  >
-                    {product.badge}
+                {isSoldOut ? (
+                  <span className="absolute inset-0 bg-black/45 flex items-center justify-center">
+                    <span className="px-2.5 py-0.5 rounded bg-stone-900/90 text-white text-[11px] font-bold uppercase tracking-wider">
+                      Agotado
+                    </span>
                   </span>
-                )}
-                {qty > 0 && (
-                  <span
-                    className="absolute top-2.5 right-2.5 h-6 min-w-6 px-1.5 rounded-full text-xs font-bold flex items-center justify-center shadow-sm"
-                    style={{
-                      backgroundColor: theme.primaryColor,
-                      color: primaryText,
-                    }}
-                  >
-                    {qty}
-                  </span>
+                ) : (
+                  <>
+                    {product.badge && (
+                      <span
+                        className={`absolute top-2.5 left-2.5 px-2 py-0.5 text-[11px] font-semibold shadow-xs ${shapeClasses.badge}`}
+                        style={{
+                          backgroundColor: theme.cardBgColor,
+                          color: theme.textColor,
+                        }}
+                      >
+                        {product.badge}
+                      </span>
+                    )}
+                    {qty > 0 && (
+                      <span
+                        className="absolute top-2.5 right-2.5 h-6 min-w-6 px-1.5 rounded-full text-xs font-bold flex items-center justify-center shadow-sm"
+                        style={{
+                          backgroundColor: theme.primaryColor,
+                          color: primaryText,
+                        }}
+                      >
+                        {qty}
+                      </span>
+                    )}
+                  </>
                 )}
               </div>
 
@@ -92,20 +112,28 @@ export function RecommendedCarousel({ products, onSelectProduct }) {
                 <div className="flex items-center justify-between pt-1">
                   <span
                     className="text-sm font-bold tracking-tight"
-                    style={{ color: theme.primaryColor }}
+                    style={{
+                      color: isSoldOut ? theme.textColor : theme.primaryColor,
+                    }}
                   >
                     {formatPrice(product.price)}
                   </span>
-                  <span
-                    className={`h-7 w-7 flex items-center justify-center shadow-xs transition-transform group-hover:scale-105 ${shapeClasses.button}`}
-                    style={{
-                      backgroundColor: theme.primaryColor,
-                      color: primaryText,
-                    }}
-                    aria-hidden="true"
-                  >
-                    <Plus className="h-4 w-4 stroke-[2.5]" />
-                  </span>
+                  {isSoldOut ? (
+                    <span className="px-2 py-0.5 rounded-full bg-stone-200 text-stone-700 text-[10px] font-bold">
+                      Agotado
+                    </span>
+                  ) : (
+                    <span
+                      className={`h-7 w-7 flex items-center justify-center shadow-xs transition-transform group-hover:scale-105 ${shapeClasses.button}`}
+                      style={{
+                        backgroundColor: theme.primaryColor,
+                        color: primaryText,
+                      }}
+                      aria-hidden="true"
+                    >
+                      <Plus className="h-4 w-4 stroke-[2.5]" />
+                    </span>
+                  )}
                 </div>
               </div>
             </article>
