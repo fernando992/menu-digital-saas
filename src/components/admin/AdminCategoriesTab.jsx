@@ -23,15 +23,23 @@ export function AdminCategoriesTab({ onNotify }) {
   const [newName, setNewName] = useState('')
   const [editingId, setEditingId] = useState(null)
   const [editingName, setEditingName] = useState('')
+  const [busy, setBusy] = useState(false)
 
   const editableCategories = categories.filter((c) => c.id !== 'all')
 
-  const handleCreate = (e) => {
+  const handleCreate = async (e) => {
     e.preventDefault()
-    if (!newName.trim()) return
-    addCategory(newName)
-    setNewName('')
-    onNotify('Categoría agregada')
+    if (!newName.trim() || busy) return
+    setBusy(true)
+    try {
+      await addCategory(newName)
+      setNewName('')
+      onNotify('Categoría agregada')
+    } catch (err) {
+      onNotify(err.message || 'No se pudo crear la categoría', 'error')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const startEdit = (cat) => {
@@ -39,11 +47,43 @@ export function AdminCategoriesTab({ onNotify }) {
     setEditingName(cat.name)
   }
 
-  const saveEdit = (id) => {
-    if (!editingName.trim()) return
-    updateCategory(id, editingName)
-    setEditingId(null)
-    onNotify('Nombre de categoría actualizado')
+  const saveEdit = async (id) => {
+    if (!editingName.trim() || busy) return
+    setBusy(true)
+    try {
+      await updateCategory(id, editingName)
+      setEditingId(null)
+      onNotify('Nombre de categoría actualizado')
+    } catch (err) {
+      onNotify(err.message || 'No se pudo actualizar la categoría', 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleMove = async (id, direction) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await moveCategory(id, direction)
+    } catch (err) {
+      onNotify(err.message || 'Error al reordenar categorías', 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDelete = async (cat) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await deleteCategory(cat.id)
+      onNotify(`Categoría “${cat.name}” eliminada`)
+    } catch (err) {
+      onNotify(err.message || 'No se pudo eliminar la categoría', 'error')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
@@ -70,7 +110,8 @@ export function AdminCategoriesTab({ onNotify }) {
           />
           <button
             type="submit"
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#EA580C] hover:bg-[#DC4F08] text-white text-sm font-semibold cursor-pointer shrink-0"
+            disabled={busy}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#EA580C] hover:bg-[#DC4F08] disabled:opacity-60 text-white text-sm font-semibold cursor-pointer shrink-0"
           >
             <Plus className="h-4 w-4 stroke-[2.5]" />
             <span>Crear</span>
@@ -98,8 +139,8 @@ export function AdminCategoriesTab({ onNotify }) {
               <div className="flex flex-col gap-1 shrink-0">
                 <button
                   type="button"
-                  onClick={() => moveCategory(cat.id, 'up')}
-                  disabled={idx === 0}
+                  onClick={() => handleMove(cat.id, 'up')}
+                  disabled={idx === 0 || busy}
                   className="h-7 w-7 rounded-lg bg-stone-100 hover:bg-stone-200 disabled:opacity-30 flex items-center justify-center cursor-pointer disabled:cursor-default"
                   aria-label={`Subir ${cat.name}`}
                 >
@@ -107,8 +148,8 @@ export function AdminCategoriesTab({ onNotify }) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => moveCategory(cat.id, 'down')}
-                  disabled={idx === editableCategories.length - 1}
+                  onClick={() => handleMove(cat.id, 'down')}
+                  disabled={idx === editableCategories.length - 1 || busy}
                   className="h-7 w-7 rounded-lg bg-stone-100 hover:bg-stone-200 disabled:opacity-30 flex items-center justify-center cursor-pointer disabled:cursor-default"
                   aria-label={`Bajar ${cat.name}`}
                 >
@@ -173,11 +214,8 @@ export function AdminCategoriesTab({ onNotify }) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      deleteCategory(cat.id)
-                      onNotify(`Categoría “${cat.name}” eliminada`)
-                    }}
-                    disabled={editableCategories.length <= 1}
+                    onClick={() => handleDelete(cat)}
+                    disabled={editableCategories.length <= 1 || busy}
                     className="p-2 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-30 cursor-pointer disabled:cursor-default"
                     aria-label={`Eliminar ${cat.name}`}
                     title={

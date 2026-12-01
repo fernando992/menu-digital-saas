@@ -13,6 +13,7 @@ export function AdminStoreTab({ onNotify }) {
     store,
     updateStore,
     adminPassword,
+    isSupabaseConfigured,
     updateAdminPassword,
     exportBackup,
     importBackup,
@@ -31,22 +32,37 @@ export function AdminStoreTab({ onNotify }) {
     instagram: store.instagram || '',
   })
 
-  const [newPassword, setNewPassword] = useState(adminPassword)
+  const [newPassword, setNewPassword] = useState(
+    isSupabaseConfigured ? '' : adminPassword,
+  )
+  const [saving, setSaving] = useState(false)
+  const [restoring, setRestoring] = useState(false)
   const [restoreError, setRestoreError] = useState('')
   const fileInputRef = useRef(null)
 
-  const handleSaveStore = (e) => {
+  const handleSaveStore = async (e) => {
     e.preventDefault()
-    updateStore({
-      ...form,
-      name: form.name.trim() || 'Mi Restaurante',
-      whatsappNumber: form.whatsappNumber.replace(/\D/g, ''),
-      deliveryFee: Math.max(0, Number(form.deliveryFee) || 0),
-    })
-    if (newPassword.trim() && newPassword.trim() !== adminPassword) {
-      updateAdminPassword(newPassword.trim())
+    setSaving(true)
+    try {
+      await updateStore({
+        ...form,
+        name: form.name.trim() || 'Mi Restaurante',
+        whatsappNumber: form.whatsappNumber.replace(/\D/g, ''),
+        deliveryFee: Math.max(0, Number(form.deliveryFee) || 0),
+      })
+
+      if (newPassword.trim()) {
+        if (isSupabaseConfigured || newPassword.trim() !== adminPassword) {
+          await updateAdminPassword(newPassword.trim())
+          if (isSupabaseConfigured) setNewPassword('')
+        }
+      }
+      onNotify('Datos del local guardados correctamente')
+    } catch (err) {
+      onNotify(err.message || 'Error al guardar datos del local', 'error')
+    } finally {
+      setSaving(false)
     }
-    onNotify('Datos del local guardados correctamente')
   }
 
   const handleDownloadBackup = () => {
@@ -73,12 +89,13 @@ export function AdminStoreTab({ onNotify }) {
     const file = e.target.files?.[0]
     if (!file) return
     setRestoreError('')
+    setRestoring(true)
 
     const reader = new FileReader()
-    reader.onload = () => {
+    reader.onload = async () => {
       try {
         const parsed = JSON.parse(String(reader.result || ''))
-        importBackup(parsed)
+        await importBackup(parsed)
         setForm({
           name: parsed.store?.name || '',
           tagline: parsed.store?.tagline || '',
@@ -91,12 +108,13 @@ export function AdminStoreTab({ onNotify }) {
           deliveryFee: String(parsed.store?.deliveryFee ?? 0),
           instagram: parsed.store?.instagram || '',
         })
-        onNotify('Respaldo restaurado con éxito')
+        onNotify('Respaldo restaurado y sincronizado con éxito')
       } catch (err) {
         setRestoreError(
-          err.message || 'No se pudo leer el archivo JSON de respaldo.',
+          err.message || 'No se pudo restaurar el archivo JSON de respaldo.',
         )
       } finally {
+        setRestoring(false)
         if (fileInputRef.current) fileInputRef.current.value = ''
       }
     }
@@ -285,24 +303,31 @@ export function AdminStoreTab({ onNotify }) {
           <div className="flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-stone-500" />
             <h2 className="text-xs font-bold uppercase tracking-wider text-stone-500">
-              Clave del Panel Administrativo
+              {isSupabaseConfigured
+                ? 'Cambiar Contraseña (Supabase Auth)'
+                : 'Clave del Panel Administrativo'}
             </h2>
           </div>
           <input
-            type="text"
+            type="password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="Contraseña de acceso a /admin"
+            placeholder={
+              isSupabaseConfigured
+                ? 'Deja en blanco para mantener la actual (mín. 6 caracteres)'
+                : 'Contraseña de acceso a /admin'
+            }
             className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-stone-200 text-sm outline-none focus:ring-2 focus:ring-orange-600 focus:bg-white"
           />
         </section>
 
         <button
           type="submit"
-          className="w-full py-3.5 px-4 rounded-xl bg-[#EA580C] hover:bg-[#DC4F08] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-xs cursor-pointer"
+          disabled={saving}
+          className="w-full py-3.5 px-4 rounded-xl bg-[#EA580C] hover:bg-[#DC4F08] disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-xs cursor-pointer"
         >
           <Save className="h-4 w-4" />
-          <span>Guardar datos del local</span>
+          <span>{saving ? 'Guardando...' : 'Guardar datos del local'}</span>
         </button>
       </form>
 
@@ -316,7 +341,8 @@ export function AdminStoreTab({ onNotify }) {
         </div>
         <p className="text-xs text-stone-500 leading-relaxed">
           Descarga un archivo con todos tus productos, categorías, diseño y
-          datos del local para guardarlo en tu teléfono o pasarlo a otro equipo.
+          datos del local, o restaura una copia directamente en tu base de
+          datos.
         </p>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -331,10 +357,13 @@ export function AdminStoreTab({ onNotify }) {
 
           <label className="py-3 px-4 rounded-xl bg-[#FAF8F5] hover:bg-stone-100 text-stone-800 border border-stone-300 text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer">
             <Upload className="h-4 w-4" />
-            <span>Restaurar Copia (.json)</span>
+            <span>
+              {restoring ? 'Restaurando...' : 'Restaurar Copia (.json)'}
+            </span>
             <input
               ref={fileInputRef}
               type="file"
+              disabled={restoring}
               accept="application/json,.json"
               onChange={handleRestoreFile}
               className="sr-only"

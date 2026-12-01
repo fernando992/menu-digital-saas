@@ -9,7 +9,7 @@ import {
 } from 'lucide-react'
 import { getShapeClasses, useTheme } from '../../context/ThemeContext'
 import { THEME_PRESETS } from '../../data/mockMenu'
-import { compressImageFile } from '../../utils/imageUpload'
+import { uploadMenuImage } from '../../utils/imageUpload'
 import { getContrastColor } from '../../utils/whatsapp'
 
 const SHAPE_OPTIONS = [
@@ -53,49 +53,69 @@ const LAYOUT_OPTIONS = [
 
 export function AdminVisualTab({ onNotify }) {
   const navigate = useNavigate()
-  const { theme, store, updateTheme, updateStore } = useTheme()
+  const { theme, store, saveBrandAndTheme } = useTheme()
 
   const [draftTheme, setDraftTheme] = useState(theme)
   const [draftAvatar, setDraftAvatar] = useState(store.avatarUrl)
   const [draftCover, setDraftCover] = useState(store.coverUrl)
   const [uploadingField, setUploadingField] = useState(null)
+  const [saving, setSaving] = useState(false)
 
   const previewShapes = getShapeClasses(draftTheme.cardShape)
   const primaryText = getContrastColor(draftTheme.primaryColor)
 
   const handleImageUpload = async (field, file) => {
     if (!file) return
+    const tempUrl = URL.createObjectURL(file)
+    const prevValue = field === 'cover' ? draftCover : draftAvatar
+
+    if (field === 'cover') setDraftCover(tempUrl)
+    if (field === 'avatar') setDraftAvatar(tempUrl)
+
     setUploadingField(field)
     try {
-      const dataUrl = await compressImageFile(file, {
-        maxWidth: field === 'cover' ? 1200 : 400,
-        quality: 0.84,
-      })
-      if (field === 'cover') setDraftCover(dataUrl)
-      if (field === 'avatar') setDraftAvatar(dataUrl)
+      const publicUrl = await uploadMenuImage(file, 'brand')
+      if (field === 'cover') setDraftCover(publicUrl)
+      if (field === 'avatar') setDraftAvatar(publicUrl)
+      onNotify(
+        field === 'cover'
+          ? 'Portada optimizada (.webp) y subida'
+          : 'Logo optimizado (.webp) y subido',
+      )
     } catch (err) {
-      onNotify(err.message || 'No se pudo cargar la imagen')
+      if (field === 'cover') setDraftCover(prevValue)
+      if (field === 'avatar') setDraftAvatar(prevValue)
+      onNotify(err.message || 'No se pudo subir la imagen', 'error')
     } finally {
+      URL.revokeObjectURL(tempUrl)
       setUploadingField(null)
     }
   }
 
-  const commitChanges = () => {
-    updateTheme(draftTheme)
-    updateStore({
-      avatarUrl: draftAvatar.trim() || store.avatarUrl,
-      coverUrl: draftCover.trim() || store.coverUrl,
-    })
+  const commitChanges = async () => {
+    setSaving(true)
+    try {
+      await saveBrandAndTheme(draftTheme, {
+        avatarUrl: draftAvatar.trim() || store.avatarUrl,
+        coverUrl: draftCover.trim() || store.coverUrl,
+      })
+      return true
+    } catch (err) {
+      onNotify(err.message || 'Error al guardar el diseño', 'error')
+      return false
+    } finally {
+      setSaving(false)
+    }
   }
 
-  const handleSave = () => {
-    commitChanges()
-    onNotify('Diseño y marca guardados correctamente')
+  const handleSave = async () => {
+    const ok = await commitChanges()
+    if (ok) onNotify('Diseño y marca guardados en Supabase')
   }
 
-  const handleSaveAndPreview = () => {
-    commitChanges()
-    navigate('/')
+  const handleSaveAndPreview = async () => {
+    const ok = await commitChanges()
+    if (ok) navigate('/')
   }
 
   return (
@@ -256,7 +276,7 @@ export function AdminVisualTab({ onNotify }) {
       {/* BRAND IMAGES (LOGO & COVER) */}
       <section className="bg-white rounded-2xl border border-stone-200 p-4 space-y-4">
         <h2 className="text-xs font-bold uppercase tracking-wider text-stone-500">
-          Imágenes de Marca
+          Imágenes de Marca (.webp máx. 1000px en bucket menu-images)
         </h2>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -274,11 +294,14 @@ export function AdminVisualTab({ onNotify }) {
               <label className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-stone-900 text-white text-xs font-semibold cursor-pointer hover:bg-stone-800">
                 <ImagePlus className="h-4 w-4" />
                 <span>
-                  {uploadingField === 'avatar' ? 'Cargando...' : 'Cambiar logo'}
+                  {uploadingField === 'avatar'
+                    ? 'Subiendo .webp...'
+                    : 'Cambiar logo'}
                 </span>
                 <input
                   type="file"
                   accept="image/*"
+                  disabled={uploadingField !== null}
                   onChange={(e) =>
                     handleImageUpload('avatar', e.target.files?.[0])
                   }
@@ -288,7 +311,12 @@ export function AdminVisualTab({ onNotify }) {
             </div>
             <input
               type="url"
-              value={draftAvatar.startsWith('data:') ? '' : draftAvatar}
+              value={
+                draftAvatar.startsWith('data:') ||
+                draftAvatar.startsWith('blob:')
+                  ? ''
+                  : draftAvatar
+              }
               onChange={(e) => setDraftAvatar(e.target.value)}
               placeholder="O pega URL del logo..."
               className="w-full px-3 py-2 rounded-xl border border-stone-200 text-xs outline-none focus:ring-2 focus:ring-orange-600"
@@ -310,12 +338,13 @@ export function AdminVisualTab({ onNotify }) {
                 <ImagePlus className="h-4 w-4" />
                 <span>
                   {uploadingField === 'cover'
-                    ? 'Cargando...'
+                    ? 'Subiendo .webp...'
                     : 'Cambiar portada'}
                 </span>
                 <input
                   type="file"
                   accept="image/*"
+                  disabled={uploadingField !== null}
                   onChange={(e) =>
                     handleImageUpload('cover', e.target.files?.[0])
                   }
@@ -325,7 +354,11 @@ export function AdminVisualTab({ onNotify }) {
             </div>
             <input
               type="url"
-              value={draftCover.startsWith('data:') ? '' : draftCover}
+              value={
+                draftCover.startsWith('data:') || draftCover.startsWith('blob:')
+                  ? ''
+                  : draftCover
+              }
               onChange={(e) => setDraftCover(e.target.value)}
               placeholder="O pega URL de la portada..."
               className="w-full px-3 py-2 rounded-xl border border-stone-200 text-xs outline-none focus:ring-2 focus:ring-orange-600"
@@ -490,21 +523,26 @@ export function AdminVisualTab({ onNotify }) {
                     : 'border-stone-200 hover:border-stone-300'
                 }`}
               >
-                {/* Miniature wireframe preview */}
                 <div className="h-11 w-14 rounded-lg border border-stone-200 bg-white p-1.5 flex flex-col justify-center gap-1">
                   {opt.id === 'list-compact' && (
                     <>
                       <div className="flex items-center gap-1">
                         <span
                           className="h-3.5 w-3.5 rounded-sm shrink-0"
-                          style={{ backgroundColor: fill, border: `1px solid ${stroke}` }}
+                          style={{
+                            backgroundColor: fill,
+                            border: `1px solid ${stroke}`,
+                          }}
                         />
                         <span className="h-1.5 flex-1 rounded-full bg-stone-300" />
                       </div>
                       <div className="flex items-center gap-1">
                         <span
                           className="h-3.5 w-3.5 rounded-sm shrink-0"
-                          style={{ backgroundColor: fill, border: `1px solid ${stroke}` }}
+                          style={{
+                            backgroundColor: fill,
+                            border: `1px solid ${stroke}`,
+                          }}
                         />
                         <span className="h-1.5 flex-1 rounded-full bg-stone-300" />
                       </div>
@@ -514,11 +552,17 @@ export function AdminVisualTab({ onNotify }) {
                     <div className="grid grid-cols-2 gap-1 h-full">
                       <span
                         className="rounded-sm"
-                        style={{ backgroundColor: fill, border: `1px solid ${stroke}` }}
+                        style={{
+                          backgroundColor: fill,
+                          border: `1px solid ${stroke}`,
+                        }}
                       />
                       <span
                         className="rounded-sm"
-                        style={{ backgroundColor: fill, border: `1px solid ${stroke}` }}
+                        style={{
+                          backgroundColor: fill,
+                          border: `1px solid ${stroke}`,
+                        }}
                       />
                     </div>
                   )}
@@ -526,7 +570,10 @@ export function AdminVisualTab({ onNotify }) {
                     <div className="flex flex-col gap-1 h-full">
                       <span
                         className="flex-1 rounded-sm"
-                        style={{ backgroundColor: fill, border: `1px solid ${stroke}` }}
+                        style={{
+                          backgroundColor: fill,
+                          border: `1px solid ${stroke}`,
+                        }}
                       />
                       <span className="h-1.5 w-3/4 rounded-full bg-stone-300" />
                     </div>
@@ -549,16 +596,18 @@ export function AdminVisualTab({ onNotify }) {
       <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
         <button
           type="button"
+          disabled={saving || uploadingField !== null}
           onClick={handleSave}
-          className="flex-1 py-3.5 px-4 rounded-xl bg-[#EA580C] hover:bg-[#DC4F08] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-xs cursor-pointer"
+          className="flex-1 py-3.5 px-4 rounded-xl bg-[#EA580C] hover:bg-[#DC4F08] disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-xs cursor-pointer"
         >
           <Save className="h-4 w-4" />
-          <span>Guardar cambios</span>
+          <span>{saving ? 'Guardando...' : 'Guardar cambios'}</span>
         </button>
         <button
           type="button"
+          disabled={saving || uploadingField !== null}
           onClick={handleSaveAndPreview}
-          className="flex-1 py-3.5 px-4 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-xs cursor-pointer"
+          className="flex-1 py-3.5 px-4 rounded-xl bg-stone-900 hover:bg-stone-800 disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-xs cursor-pointer"
         >
           <ExternalLink className="h-4 w-4" />
           <span>Ver cómo queda mi menú</span>

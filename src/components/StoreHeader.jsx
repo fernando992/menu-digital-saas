@@ -1,7 +1,7 @@
-import { Clock, Info, MapPin, SlidersHorizontal } from 'lucide-react'
+import { Clock, Info, MapPin } from 'lucide-react'
 import { useTheme } from '../context/ThemeContext'
 
-export function StoreHeader({ onOpenInfo, onOpenTheme }) {
+export function StoreHeader({ onOpenInfo }) {
   const { store, theme, shapeClasses } = useTheme()
 
   return (
@@ -20,8 +20,8 @@ export function StoreHeader({ onOpenInfo, onOpenTheme }) {
           }}
         />
 
-        {/* Top action bar: discreet info & live theme customizer triggers */}
-        <div className="absolute top-3.5 right-3.5 left-3.5 flex items-center justify-between">
+        {/* Top status badge */}
+        <div className="absolute top-3.5 left-3.5 flex items-center">
           <span
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold shadow-sm border border-black/10 ${shapeClasses.pillButton}`}
             style={{
@@ -36,20 +36,6 @@ export function StoreHeader({ onOpenInfo, onOpenTheme }) {
             />
             {store.isOpen ? 'Abierto ahora' : 'Cerrado'}
           </span>
-
-          <button
-            type="button"
-            onClick={onOpenTheme}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold shadow-sm border border-black/10 transition-transform active:scale-95 cursor-pointer ${shapeClasses.pillButton}`}
-            style={{
-              backgroundColor: theme.cardBgColor,
-              color: theme.textColor,
-            }}
-            title="Personalizar tema y layout"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" style={{ color: theme.primaryColor }} />
-            <span>Diseño</span>
-          </button>
         </div>
       </div>
 

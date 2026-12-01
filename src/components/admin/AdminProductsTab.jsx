@@ -33,15 +33,39 @@ export function AdminProductsTab({ onNotify }) {
     )
   }, [products, query, categoryMap])
 
-  const handleSave = (data) => {
+  const handleSave = async (data) => {
     if (modalState.product) {
-      updateProduct(modalState.product.id, data)
+      await updateProduct(modalState.product.id, data)
       onNotify('Producto actualizado correctamente')
     } else {
-      addProduct(data)
+      await addProduct(data)
       onNotify('Producto creado y publicado en el menú')
     }
     setModalState({ open: false, product: null })
+  }
+
+  const handleToggleAvailability = async (product) => {
+    const wasAvailable = product.available !== false
+    try {
+      await toggleProductAvailability(product.id)
+      onNotify(
+        wasAvailable
+          ? `“${product.name}” marcado como Agotado`
+          : `“${product.name}” disponible nuevamente`,
+      )
+    } catch (err) {
+      onNotify(err.message || 'No se pudo cambiar la disponibilidad', 'error')
+    }
+  }
+
+  const handleDelete = async (id) => {
+    try {
+      await deleteProduct(id)
+      setConfirmDeleteId(null)
+      onNotify('Producto eliminado')
+    } catch (err) {
+      onNotify(err.message || 'No se pudo eliminar el producto', 'error')
+    }
   }
 
   return (
@@ -146,17 +170,9 @@ export function AdminProductsTab({ onNotify }) {
 
                   {/* Quick controls row */}
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-stone-100">
-                    {/* Quick Available / Sold Out Toggle */}
                     <button
                       type="button"
-                      onClick={() => {
-                        toggleProductAvailability(product.id)
-                        onNotify(
-                          isAvailable
-                            ? `“${product.name}” marcado como Agotado`
-                            : `“${product.name}” disponible nuevamente`,
-                        )
-                      }}
+                      onClick={() => handleToggleAvailability(product)}
                       className="inline-flex items-center gap-2 cursor-pointer select-none"
                       role="switch"
                       aria-checked={isAvailable}
@@ -181,17 +197,12 @@ export function AdminProductsTab({ onNotify }) {
                       </span>
                     </button>
 
-                    {/* Edit / Delete */}
                     <div className="flex items-center gap-1.5">
                       {isConfirming ? (
                         <>
                           <button
                             type="button"
-                            onClick={() => {
-                              deleteProduct(product.id)
-                              setConfirmDeleteId(null)
-                              onNotify('Producto eliminado')
-                            }}
+                            onClick={() => handleDelete(product.id)}
                             className="px-2.5 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold cursor-pointer"
                           >
                             Confirmar

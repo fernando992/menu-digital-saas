@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ImagePlus, Plus, Star, Trash2, X } from 'lucide-react'
-import { compressImageFile } from '../../utils/imageUpload'
+import { uploadMenuImage } from '../../utils/imageUpload'
 import { formatPrice } from '../../utils/whatsapp'
 
 export function ProductFormModal({
@@ -26,22 +26,28 @@ export function ProductFormModal({
   const [newExtraName, setNewExtraName] = useState('')
   const [newExtraPrice, setNewExtraPrice] = useState('')
   const [uploading, setUploading] = useState(false)
+  const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
   const handleImageFile = async (e) => {
     const file = e.target.files?.[0]
     if (!file) return
+
+    // Show immediate local preview while compressing to .webp and uploading to Supabase Storage
+    const tempPreview = URL.createObjectURL(file)
+    const previousImage = image
+    setImage(tempPreview)
     setUploading(true)
     setError('')
+
     try {
-      const dataUrl = await compressImageFile(file, {
-        maxWidth: 900,
-        quality: 0.82,
-      })
-      setImage(dataUrl)
+      const publicUrl = await uploadMenuImage(file, 'products')
+      setImage(publicUrl)
     } catch (err) {
-      setError(err.message || 'Error al cargar la imagen.')
+      setImage(previousImage)
+      setError(err.message || 'Error al subir la imagen.')
     } finally {
+      URL.revokeObjectURL(tempPreview)
       setUploading(false)
     }
   }
@@ -66,8 +72,9 @@ export function ProductFormModal({
     setExtras((prev) => prev.filter((ex) => ex.id !== extraId))
   }
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
+    if (uploading) return
     if (!name.trim()) {
       setError('El nombre del producto es obligatorio.')
       return
@@ -78,15 +85,22 @@ export function ProductFormModal({
       return
     }
 
-    onSave({
-      name: name.trim(),
-      categoryId,
-      price: parsedPrice,
-      description: description.trim(),
-      recommended,
-      image: image.trim(),
-      extras,
-    })
+    setSaving(true)
+    setError('')
+    try {
+      await onSave({
+        name: name.trim(),
+        categoryId,
+        price: parsedPrice,
+        description: description.trim(),
+        recommended,
+        image: image.trim(),
+        extras,
+      })
+    } catch (err) {
+      setError(err.message || 'No se pudo guardar el producto.')
+      setSaving(false)
+    }
   }
 
   return (
@@ -119,7 +133,7 @@ export function ProductFormModal({
             {/* Image upload + immediate preview */}
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-stone-500 mb-2">
-                Foto del plato
+                Foto del plato (se optimiza a .webp máx. 1000px)
               </label>
               <div className="bg-white rounded-2xl border border-stone-200 p-3 space-y-3">
                 <div className="relative h-44 w-full rounded-xl overflow-hidden bg-stone-100 flex items-center justify-center">
@@ -135,22 +149,32 @@ export function ProductFormModal({
                       <span className="text-xs">Sin imagen seleccionada</span>
                     </div>
                   )}
+                  {uploading && (
+                    <div className="absolute inset-0 bg-black/45 text-white text-xs font-semibold flex items-center justify-center">
+                      Optimizando a .webp y subiendo...
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-col sm:flex-row gap-2">
                   <label className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-stone-900 text-white text-xs font-semibold cursor-pointer hover:bg-stone-800 shrink-0">
                     <ImagePlus className="h-4 w-4" />
-                    <span>{uploading ? 'Procesando...' : 'Subir foto'}</span>
+                    <span>{uploading ? 'Subiendo .webp...' : 'Subir foto'}</span>
                     <input
                       type="file"
                       accept="image/*"
+                      disabled={uploading}
                       onChange={handleImageFile}
                       className="sr-only"
                     />
                   </label>
                   <input
                     type="url"
-                    value={image.startsWith('data:') ? '' : image}
+                    value={
+                      image.startsWith('data:') || image.startsWith('blob:')
+                        ? ''
+                        : image
+                    }
                     onChange={(e) => setImage(e.target.value)}
                     placeholder="O pega un enlace de imagen (https://...)"
                     className="flex-1 px-3 py-2 rounded-xl border border-stone-200 text-xs outline-none focus:ring-2 focus:ring-orange-600"
@@ -340,9 +364,14 @@ export function ProductFormModal({
             </button>
             <button
               type="submit"
-              className="flex-1 py-3 px-4 rounded-xl bg-[#EA580C] hover:bg-[#DC4F08] text-white text-sm font-semibold shadow-xs cursor-pointer"
+              disabled={uploading || saving}
+              className="flex-1 py-3 px-4 rounded-xl bg-[#EA580C] hover:bg-[#DC4F08] disabled:opacity-60 text-white text-sm font-semibold shadow-xs cursor-pointer"
             >
-              {product ? 'Guardar cambios' : 'Crear producto'}
+              {saving
+                ? 'Guardando...'
+                : product
+                  ? 'Guardar cambios'
+                  : 'Crear producto'}
             </button>
           </div>
         </form>

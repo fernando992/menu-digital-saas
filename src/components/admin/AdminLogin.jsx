@@ -1,21 +1,38 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowLeft, Eye, EyeOff, Lock } from 'lucide-react'
+import { ArrowLeft, Database, Eye, EyeOff, Lock, Mail } from 'lucide-react'
 import { useTheme } from '../../context/ThemeContext'
 
-export function AdminLogin({ onSuccess }) {
-  const { store, adminPassword } = useTheme()
+export function AdminLogin({ onLocalSuccess }) {
+  const { store, adminPassword, isSupabaseConfigured, signInAdmin } = useTheme()
+  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
-    if (password.trim() === adminPassword) {
-      setError('')
-      onSuccess()
-    } else {
-      setError('Contraseña incorrecta. Intenta nuevamente.')
+    if (isSupabaseConfigured && !email.trim()) {
+      setError('Ingresa tu correo electrónico de administrador.')
+      return
+    }
+    if (!password) {
+      setError('Ingresa tu contraseña.')
+      return
+    }
+
+    setSubmitting(true)
+    setError('')
+    try {
+      const res = await signInAdmin({ email, password })
+      if (res.mode === 'local' && onLocalSuccess) {
+        onLocalSuccess()
+      }
+    } catch (err) {
+      setError(err.message || 'No se pudo iniciar sesión.')
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -43,9 +60,48 @@ export function AdminLogin({ onSuccess }) {
             <p className="text-sm text-stone-500 mt-1">
               Panel de administración del menú
             </p>
+            <span
+              className={`mt-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold ${
+                isSupabaseConfigured
+                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+              }`}
+            >
+              <Database className="h-3 w-3" />
+              {isSupabaseConfigured
+                ? 'Conectado a Supabase Auth'
+                : 'Modo local (configura .env para Supabase)'}
+            </span>
           </div>
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+            {isSupabaseConfigured && (
+              <div>
+                <label
+                  htmlFor="admin-email"
+                  className="block text-xs font-semibold text-stone-700 mb-1.5"
+                >
+                  Correo electrónico
+                </label>
+                <div className="relative flex items-center">
+                  <Mail className="h-4 w-4 text-stone-400 absolute left-3.5 pointer-events-none" />
+                  <input
+                    id="admin-email"
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value)
+                      if (error) setError('')
+                    }}
+                    placeholder="dueno@turestaurante.com"
+                    autoFocus
+                    className="w-full pl-10 pr-4 py-3 rounded-xl border border-stone-200 bg-[#FAF8F5] text-sm outline-none focus:ring-2 focus:ring-orange-600 focus:bg-white transition-colors"
+                  />
+                </div>
+              </div>
+            )}
+
             <div>
               <label
                 htmlFor="admin-password"
@@ -58,13 +114,14 @@ export function AdminLogin({ onSuccess }) {
                 <input
                   id="admin-password"
                   type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => {
                     setPassword(e.target.value)
                     if (error) setError('')
                   }}
                   placeholder="Ingresa tu contraseña"
-                  autoFocus
+                  autoFocus={!isSupabaseConfigured}
                   className="w-full pl-10 pr-10 py-3 rounded-xl border border-stone-200 bg-[#FAF8F5] text-sm outline-none focus:ring-2 focus:ring-orange-600 focus:bg-white transition-colors"
                 />
                 <button
@@ -90,20 +147,29 @@ export function AdminLogin({ onSuccess }) {
 
             <button
               type="submit"
-              className="w-full py-3 px-4 rounded-xl bg-[#EA580C] hover:bg-[#DC4F08] text-white font-semibold text-sm shadow-xs transition-colors cursor-pointer"
+              disabled={submitting}
+              className="w-full py-3 px-4 rounded-xl bg-[#EA580C] hover:bg-[#DC4F08] disabled:opacity-60 text-white font-semibold text-sm shadow-xs transition-colors cursor-pointer"
             >
-              Entrar al panel
+              {submitting ? 'Verificando acceso...' : 'Entrar al panel'}
             </button>
 
-            {adminPassword === '1234' && (
-              <p className="text-center text-xs text-stone-500 pt-1">
-                Clave inicial de prueba:{' '}
-                <span className="font-mono font-bold text-stone-700 bg-stone-100 px-1.5 py-0.5 rounded">
-                  1234
+            {isSupabaseConfigured ? (
+              <p className="text-center text-xs text-stone-500 pt-1 leading-relaxed">
+                Inicia sesión con el usuario creado en{' '}
+                <span className="font-semibold text-stone-700">
+                  Supabase → Authentication → Users
                 </span>
-                <br />
-                (Puedes cambiarla en “Datos y Respaldo”)
+                .
               </p>
+            ) : (
+              adminPassword === '1234' && (
+                <p className="text-center text-xs text-stone-500 pt-1">
+                  Clave local de prueba:{' '}
+                  <span className="font-mono font-bold text-stone-700 bg-stone-100 px-1.5 py-0.5 rounded">
+                    1234
+                  </span>
+                </p>
+              )
             )}
           </form>
         </div>

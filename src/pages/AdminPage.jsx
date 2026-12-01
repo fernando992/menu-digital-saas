@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
+  AlertCircle,
   CheckCircle2,
+  Database,
   ExternalLink,
   FolderKanban,
   LogOut,
@@ -16,7 +18,7 @@ import { AdminCategoriesTab } from '../components/admin/AdminCategoriesTab'
 import { AdminVisualTab } from '../components/admin/AdminVisualTab'
 import { AdminStoreTab } from '../components/admin/AdminStoreTab'
 
-const AUTH_SESSION_KEY = 'menu_digital_admin_auth_v1'
+const LOCAL_AUTH_SESSION_KEY = 'menu_digital_admin_auth_v1'
 
 const TABS = [
   { id: 'products', label: 'Productos', icon: UtensilsCrossed },
@@ -26,31 +28,56 @@ const TABS = [
 ]
 
 export function AdminPage() {
-  const { store } = useTheme()
-  const [isAuthenticated, setIsAuthenticated] = useState(
-    () => sessionStorage.getItem(AUTH_SESSION_KEY) === 'true',
+  const {
+    store,
+    isSupabaseConfigured,
+    authUser,
+    authLoading,
+    syncError,
+    signOutAdmin,
+  } = useTheme()
+
+  const [localAuth, setLocalAuth] = useState(
+    () => sessionStorage.getItem(LOCAL_AUTH_SESSION_KEY) === 'true',
   )
   const [activeTab, setActiveTab] = useState('products')
-  const [toast, setToast] = useState('')
+  const [toast, setToast] = useState(null)
+
+  const notify = (message, type = 'success') => {
+    setToast({ message, type })
+  }
 
   useEffect(() => {
     if (!toast) return
-    const timer = setTimeout(() => setToast(''), 2800)
+    const timer = setTimeout(() => setToast(null), 3200)
     return () => clearTimeout(timer)
   }, [toast])
 
-  const handleLoginSuccess = () => {
-    sessionStorage.setItem(AUTH_SESSION_KEY, 'true')
-    setIsAuthenticated(true)
+  const handleLocalLoginSuccess = () => {
+    sessionStorage.setItem(LOCAL_AUTH_SESSION_KEY, 'true')
+    setLocalAuth(true)
   }
 
-  const handleLogout = () => {
-    sessionStorage.removeItem(AUTH_SESSION_KEY)
-    setIsAuthenticated(false)
+  const handleLogout = async () => {
+    sessionStorage.removeItem(LOCAL_AUTH_SESSION_KEY)
+    setLocalAuth(false)
+    await signOutAdmin()
   }
+
+  if (authLoading) {
+    return (
+      <div className="min-h-dvh bg-[#FAF8F5] text-[#1C1917] flex items-center justify-center p-4">
+        <p className="text-sm font-medium text-stone-500">
+          Verificando sesión...
+        </p>
+      </div>
+    )
+  }
+
+  const isAuthenticated = isSupabaseConfigured ? Boolean(authUser) : localAuth
 
   if (!isAuthenticated) {
-    return <AdminLogin onSuccess={handleLoginSuccess} />
+    return <AdminLogin onLocalSuccess={handleLocalLoginSuccess} />
   }
 
   return (
@@ -68,17 +95,26 @@ export function AdminPage() {
               <h1 className="font-editorial text-base font-bold leading-tight truncate">
                 {store.name}
               </h1>
-              <p className="text-[11px] text-stone-500">Panel de gestión</p>
+              <p className="text-[11px] text-stone-500 flex items-center gap-1 truncate">
+                <Database className="h-3 w-3 shrink-0 text-emerald-600" />
+                <span>
+                  {isSupabaseConfigured
+                    ? authUser?.email || 'Supabase conectado'
+                    : 'Modo local'}
+                </span>
+              </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <Link
               to="/"
+              target="_blank"
+              rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-800 text-xs font-semibold transition-colors"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              <span>Ver menú</span>
+              <span>Ver tienda pública</span>
             </Link>
             <button
               type="button"
@@ -120,21 +156,42 @@ export function AdminPage() {
       </header>
 
       {/* Main Content */}
-      <main className="max-w-2xl mx-auto px-4 pt-5">
-        {activeTab === 'products' && <AdminProductsTab onNotify={setToast} />}
-        {activeTab === 'categories' && (
-          <AdminCategoriesTab onNotify={setToast} />
+      <main className="max-w-2xl mx-auto px-4 pt-5 space-y-4">
+        {syncError && (
+          <div className="bg-amber-50 border border-amber-200 text-amber-900 rounded-2xl p-3.5 text-xs flex items-start gap-2.5">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
+            <div>
+              <p className="font-bold">Aviso de sincronización con Supabase</p>
+              <p className="mt-0.5 opacity-85">{syncError}</p>
+              <p className="mt-1 opacity-75">
+                Asegúrate de haber ejecutado el archivo{' '}
+                <code className="font-mono">supabase_schema.sql</code> en el SQL
+                Editor de Supabase.
+              </p>
+            </div>
+          </div>
         )}
-        {activeTab === 'visual' && <AdminVisualTab onNotify={setToast} />}
-        {activeTab === 'store' && <AdminStoreTab onNotify={setToast} />}
+
+        {activeTab === 'products' && <AdminProductsTab onNotify={notify} />}
+        {activeTab === 'categories' && <AdminCategoriesTab onNotify={notify} />}
+        {activeTab === 'visual' && <AdminVisualTab onNotify={notify} />}
+        {activeTab === 'store' && <AdminStoreTab onNotify={notify} />}
       </main>
 
       {/* Clean Floating Toast */}
       {toast && (
         <div className="fixed bottom-5 inset-x-0 z-50 px-4 pointer-events-none flex justify-center">
-          <div className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-stone-900 text-white text-xs sm:text-sm font-semibold shadow-lg animate-sheet-up">
-            <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
-            <span>{toast}</span>
+          <div
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-white text-xs sm:text-sm font-semibold shadow-lg animate-sheet-up ${
+              toast.type === 'error' ? 'bg-red-700' : 'bg-stone-900'
+            }`}
+          >
+            {toast.type === 'error' ? (
+              <AlertCircle className="h-4 w-4 text-red-200 shrink-0" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+            )}
+            <span>{toast.message}</span>
           </div>
         </div>
       )}

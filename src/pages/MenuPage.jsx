@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { SearchX } from 'lucide-react'
 import { useTheme } from '../context/ThemeContext'
 import { useCart } from '../context/CartContext'
@@ -11,7 +10,6 @@ import { ProductModal } from '../components/ProductModal'
 import { FloatingCartBar } from '../components/FloatingCartBar'
 import { CartDrawer } from '../components/CartDrawer'
 import { StoreInfoModal } from '../components/StoreInfoModal'
-import { ThemeCustomizerDrawer } from '../components/ThemeCustomizerDrawer'
 
 export function MenuPage() {
   const { theme, store, categories, products, containerMaxWidth } = useTheme()
@@ -22,7 +20,6 @@ export function MenuPage() {
   const [selectedProduct, setSelectedProduct] = useState(null)
   const [isCartOpen, setIsCartOpen] = useState(false)
   const [isInfoOpen, setIsInfoOpen] = useState(false)
-  const [isThemeOpen, setIsThemeOpen] = useState(false)
 
   const normalizedQuery = searchQuery.trim().toLowerCase()
 
@@ -43,13 +40,25 @@ export function MenuPage() {
     if (activeCategory !== 'all' || normalizedQuery) {
       return null
     }
-    return categories
-      .filter((c) => c.id !== 'all')
+    const realCats = categories.filter((c) => c.id !== 'all')
+    const validIds = new Set(realCats.map((c) => c.id))
+    const sections = realCats
       .map((cat) => ({
         ...cat,
         items: products.filter((p) => p.categoryId === cat.id),
       }))
       .filter((section) => section.items.length > 0)
+
+    const uncategorized = products.filter((p) => !validIds.has(p.categoryId))
+    if (uncategorized.length > 0) {
+      sections.push({
+        id: 'uncategorized',
+        name: 'Especialidades',
+        items: uncategorized,
+      })
+    }
+
+    return sections.length > 0 ? sections : null
   }, [activeCategory, normalizedQuery, categories, products])
 
   const gridClass =
@@ -70,10 +79,7 @@ export function MenuPage() {
           color: theme.textColor,
         }}
       >
-        <StoreHeader
-          onOpenInfo={() => setIsInfoOpen(true)}
-          onOpenTheme={() => setIsThemeOpen(true)}
-        />
+        <StoreHeader onOpenInfo={() => setIsInfoOpen(true)} />
 
         {!normalizedQuery && (
           <RecommendedCarousel
@@ -171,18 +177,10 @@ export function MenuPage() {
           )}
 
           {/* Subtle editorial footer */}
-          <footer className="mt-12 pt-6 border-t border-black/8 text-center text-xs opacity-60 space-y-1.5">
+          <footer className="mt-12 pt-6 border-t border-black/8 text-center text-xs opacity-60 space-y-1">
             <p className="font-semibold">{store.name}</p>
             <p>
               {store.schedule} · {store.instagram}
-            </p>
-            <p className="pt-1">
-              <Link
-                to="/admin"
-                className="underline underline-offset-4 hover:opacity-100"
-              >
-                Panel de administración
-              </Link>
             </p>
           </footer>
         </main>
@@ -201,11 +199,6 @@ export function MenuPage() {
       <StoreInfoModal
         isOpen={isInfoOpen}
         onClose={() => setIsInfoOpen(false)}
-      />
-
-      <ThemeCustomizerDrawer
-        isOpen={isThemeOpen}
-        onClose={() => setIsThemeOpen(false)}
       />
     </div>
   )
