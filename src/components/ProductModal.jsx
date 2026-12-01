@@ -29,17 +29,20 @@ export function ProductModal({ product, onClose }) {
   if (!product) return null
 
   const extrasList = product.extras || []
-  const selectedExtras = extrasList.filter((ex) =>
-    selectedExtraIds.includes(ex.id),
+  const selectedExtras = extrasList.filter(
+    (ex) => ex.available !== false && selectedExtraIds.includes(ex.id),
   )
   const extrasTotal = selectedExtras.reduce((sum, ex) => sum + ex.price, 0)
   const unitPrice = product.price + extrasTotal
   const lineTotal = unitPrice * quantity
   const primaryText = getContrastColor(theme.primaryColor)
 
-  const toggleExtra = (id) => {
+  const toggleExtra = (extra) => {
+    if (extra.available === false) return
     setSelectedExtraIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+      prev.includes(extra.id)
+        ? prev.filter((item) => item !== extra.id)
+        : [...prev, extra.id],
     )
   }
 
@@ -137,17 +140,25 @@ export function ProductModal({ product, onClose }) {
                   style={{ backgroundColor: theme.cardBgColor }}
                 >
                   {extrasList.map((extra) => {
-                    const checked = selectedExtraIds.includes(extra.id)
+                    const isSoldOut = extra.available === false
+                    const checked =
+                      !isSoldOut && selectedExtraIds.includes(extra.id)
                     return (
                       <label
                         key={extra.id}
-                        className="flex items-center justify-between gap-3 px-3.5 py-3 cursor-pointer select-none transition-colors hover:bg-black/[0.02]"
+                        aria-disabled={isSoldOut}
+                        className={`flex items-center justify-between gap-3 px-3.5 py-3 select-none transition-colors ${
+                          isSoldOut
+                            ? 'opacity-55 grayscale cursor-not-allowed bg-black/[0.025]'
+                            : 'cursor-pointer hover:bg-black/[0.02]'
+                        }`}
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <input
                             type="checkbox"
                             checked={checked}
-                            onChange={() => toggleExtra(extra.id)}
+                            disabled={isSoldOut}
+                            onChange={() => toggleExtra(extra)}
                             className="sr-only"
                           />
                           <span
@@ -165,31 +176,45 @@ export function ProductModal({ product, onClose }) {
                                   }
                                 : {
                                     borderColor: 'rgba(0,0,0,0.22)',
-                                    backgroundColor: 'transparent',
+                                    backgroundColor: isSoldOut
+                                      ? 'rgba(0,0,0,0.06)'
+                                      : 'transparent',
                                   }
                             }
                           >
-                            {checked && <Check className="h-3.5 w-3.5 stroke-[3]" />}
+                            {checked && (
+                              <Check className="h-3.5 w-3.5 stroke-[3]" />
+                            )}
                           </span>
-                          <span className="text-sm font-medium truncate">
+                          <span
+                            className={`text-sm font-medium truncate ${
+                              isSoldOut ? 'line-through' : ''
+                            }`}
+                          >
                             {extra.name}
                           </span>
                         </div>
 
-                        <span
-                          className="text-xs font-semibold shrink-0"
-                          style={{
-                            color:
-                              extra.price > 0
-                                ? theme.primaryColor
-                                : theme.textColor,
-                            opacity: extra.price > 0 ? 1 : 0.55,
-                          }}
-                        >
-                          {extra.price > 0
-                            ? `+${formatPrice(extra.price)}`
-                            : 'Sin costo'}
-                        </span>
+                        {isSoldOut ? (
+                          <span className="px-2 py-0.5 rounded-full bg-stone-200 text-stone-700 text-[10px] font-bold uppercase tracking-wide shrink-0">
+                            Agotado
+                          </span>
+                        ) : (
+                          <span
+                            className="text-xs font-semibold shrink-0"
+                            style={{
+                              color:
+                                extra.price > 0
+                                  ? theme.primaryColor
+                                  : theme.textColor,
+                              opacity: extra.price > 0 ? 1 : 0.55,
+                            }}
+                          >
+                            {extra.price > 0
+                              ? `+${formatPrice(extra.price)}`
+                              : 'Sin costo'}
+                          </span>
+                        )}
                       </label>
                     )
                   })}

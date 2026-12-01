@@ -327,7 +327,7 @@ begin
         true,
         'Más pedida',
         true,
-        '[{"id":"extra-carne","name":"Carne smash adicional (90g)","price":3.0},{"id":"extra-tocineta","name":"Tocineta ahumada crujiente","price":2.0},{"id":"extra-cheddar","name":"Extra queso cheddar","price":1.5},{"id":"extra-papas","name":"Papas rústicas con romero","price":3.5}]'::jsonb,
+        '[{"id":"extra-carne","name":"Carne smash adicional (90g)","price":3.0,"available":true},{"id":"extra-tocineta","name":"Tocineta ahumada crujiente","price":2.0,"available":true},{"id":"extra-cheddar","name":"Extra queso cheddar","price":1.5,"available":true},{"id":"extra-papas","name":"Papas rústicas con romero","price":3.5,"available":true}]'::jsonb,
         1
       ),
       (
@@ -339,7 +339,7 @@ begin
         false,
         null,
         true,
-        '[{"id":"extra-carne","name":"Carne smash adicional (90g)","price":3.0},{"id":"extra-huevo","name":"Huevo frito de granja","price":1.5}]'::jsonb,
+        '[{"id":"extra-carne","name":"Carne smash adicional (90g)","price":3.0,"available":true},{"id":"extra-huevo","name":"Huevo frito de granja","price":1.5,"available":true}]'::jsonb,
         2
       ),
       (
@@ -351,7 +351,7 @@ begin
         true,
         'Favorita',
         true,
-        '[{"id":"extra-burrata","name":"Burrata fresca entera","price":4.5},{"id":"extra-miel","name":"Potecito extra de miel picante","price":1.5}]'::jsonb,
+        '[{"id":"extra-burrata","name":"Burrata fresca entera","price":4.5,"available":true},{"id":"extra-miel","name":"Potecito extra de miel picante","price":1.5,"available":true}]'::jsonb,
         3
       ),
       (
@@ -363,7 +363,7 @@ begin
         true,
         'Origen Mérida',
         true,
-        '[{"id":"extra-avena","name":"Leche de avena barista","price":1.0},{"id":"extra-shot","name":"Shot adicional de espresso","price":1.25}]'::jsonb,
+        '[{"id":"extra-avena","name":"Leche de avena barista","price":1.0,"available":true},{"id":"extra-shot","name":"Shot adicional de espresso","price":1.25,"available":true}]'::jsonb,
         4
       ),
       (
@@ -375,7 +375,7 @@ begin
         false,
         'Natural',
         true,
-        '[{"id":"extra-gas","name":"Con agua con gas","price":0.75}]'::jsonb,
+        '[{"id":"extra-gas","name":"Con agua con gas","price":0.75,"available":true}]'::jsonb,
         5
       );
   end if;

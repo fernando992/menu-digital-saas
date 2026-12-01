@@ -19,13 +19,23 @@ const DEFAULT_LOCAL_PASSWORD = '1234'
 
 const ThemeContext = createContext(null)
 
+function normalizeExtras(extras) {
+  if (!Array.isArray(extras)) return []
+  return extras.slice(0, 5).map((ex) => ({
+    id: ex.id,
+    name: ex.name,
+    price: Number(ex.price || 0),
+    available: ex.available !== false,
+  }))
+}
+
 function normalizeProducts(list) {
   return list.map((p, index) => ({
     ...p,
     price: Number(p.price || 0),
     available: p.available !== false,
     recommended: Boolean(p.recommended),
-    extras: Array.isArray(p.extras) ? p.extras : [],
+    extras: normalizeExtras(p.extras),
     sortOrder: p.sortOrder ?? index,
   }))
 }
@@ -129,7 +139,7 @@ function mapDbProduct(row) {
     recommended: Boolean(row.recommended),
     badge: row.badge || null,
     available: row.available !== false,
-    extras: Array.isArray(row.extras) ? row.extras : [],
+    extras: normalizeExtras(row.extras),
     sortOrder: row.sort_order ?? 0,
   }
 }
@@ -392,7 +402,7 @@ export function ThemeProvider({ children }) {
           recommended: Boolean(productData.recommended),
           badge: productData.badge || null,
           available: productData.available !== false,
-          extras: Array.isArray(productData.extras) ? productData.extras : [],
+          extras: normalizeExtras(productData.extras),
           sort_order: 0,
         })
         .select('*')
@@ -450,7 +460,9 @@ export function ThemeProvider({ children }) {
       if (partial.available !== undefined) {
         dbUpdate.available = Boolean(partial.available)
       }
-      if (partial.extras !== undefined) dbUpdate.extras = partial.extras
+      if (partial.extras !== undefined) {
+        dbUpdate.extras = normalizeExtras(partial.extras)
+      }
 
       const { data, error } = await supabase
         .from('products')

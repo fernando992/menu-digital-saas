@@ -3,6 +3,8 @@ import { ImagePlus, Plus, Star, Trash2, X } from 'lucide-react'
 import { uploadMenuImage } from '../../utils/imageUpload'
 import { formatPrice } from '../../utils/whatsapp'
 
+const MAX_EXTRAS = 5
+
 export function ProductFormModal({
   product,
   categories,
@@ -21,7 +23,14 @@ export function ProductFormModal({
   const [description, setDescription] = useState(product?.description || '')
   const [recommended, setRecommended] = useState(Boolean(product?.recommended))
   const [image, setImage] = useState(product?.image || '')
-  const [extras, setExtras] = useState(product?.extras || [])
+  const [extras, setExtras] = useState(() =>
+    (product?.extras || []).slice(0, MAX_EXTRAS).map((ex) => ({
+      id: ex.id,
+      name: ex.name,
+      price: Number(ex.price || 0),
+      available: ex.available !== false,
+    })),
+  )
 
   const [newExtraName, setNewExtraName] = useState('')
   const [newExtraPrice, setNewExtraPrice] = useState('')
@@ -53,6 +62,7 @@ export function ProductFormModal({
   }
 
   const handleAddExtra = () => {
+    if (extras.length >= MAX_EXTRAS) return
     const trimmed = newExtraName.trim()
     if (!trimmed) return
     const parsedPrice = Math.max(0, Number(newExtraPrice) || 0)
@@ -62,10 +72,19 @@ export function ProductFormModal({
         id: `extra-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         name: trimmed,
         price: parsedPrice,
+        available: true,
       },
     ])
     setNewExtraName('')
     setNewExtraPrice('')
+  }
+
+  const handleToggleExtraAvailability = (extraId) => {
+    setExtras((prev) =>
+      prev.map((ex) =>
+        ex.id === extraId ? { ...ex, available: ex.available === false } : ex,
+      ),
+    )
   }
 
   const handleRemoveExtra = (extraId) => {
@@ -265,83 +284,150 @@ export function ProductFormModal({
               </div>
             </label>
 
-            {/* Extras Builder */}
+            {/* Extras Builder (máx. 5 adicionales con disponibilidad individual) */}
             <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-stone-500 mb-2">
-                Constructor de Extras / Adicionales
-              </label>
+              <div className="flex items-center justify-between mb-2">
+                <label className="block text-xs font-bold uppercase tracking-wider text-stone-500">
+                  Constructor de Extras / Adicionales
+                </label>
+                <span
+                  className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                    extras.length >= MAX_EXTRAS
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-stone-200/70 text-stone-600'
+                  }`}
+                >
+                  {extras.length}/{MAX_EXTRAS}
+                </span>
+              </div>
               <div className="bg-white rounded-2xl border border-stone-200 p-3.5 space-y-3">
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={newExtraName}
-                    onChange={(e) => setNewExtraName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault()
-                        handleAddExtra()
-                      }
-                    }}
-                    placeholder="Ej. Extra Queso"
-                    className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-stone-200 text-sm outline-none focus:ring-2 focus:ring-orange-600"
-                  />
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={newExtraPrice}
-                    onChange={(e) => setNewExtraPrice(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault()
-                        handleAddExtra()
-                      }
-                    }}
-                    placeholder="$ 1.50"
-                    className="w-24 px-3 py-2 rounded-xl border border-stone-200 text-sm outline-none focus:ring-2 focus:ring-orange-600"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddExtra}
-                    className="px-3 py-2 rounded-xl bg-stone-900 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer hover:bg-stone-800 shrink-0"
-                    aria-label="Agregar extra"
-                  >
-                    <Plus className="h-4 w-4" />
-                    <span className="hidden sm:inline">Añadir</span>
-                  </button>
-                </div>
+                {extras.length >= MAX_EXTRAS ? (
+                  <p className="text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                    Alcanzaste el límite de {MAX_EXTRAS} adicionales por
+                    producto. Elimina uno si deseas agregar otro.
+                  </p>
+                ) : (
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newExtraName}
+                      onChange={(e) => setNewExtraName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          handleAddExtra()
+                        }
+                      }}
+                      placeholder="Ej. Extra Queso"
+                      className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-stone-200 text-sm outline-none focus:ring-2 focus:ring-orange-600"
+                    />
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={newExtraPrice}
+                      onChange={(e) => setNewExtraPrice(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          handleAddExtra()
+                        }
+                      }}
+                      placeholder="$ 1.50"
+                      className="w-24 px-3 py-2 rounded-xl border border-stone-200 text-sm outline-none focus:ring-2 focus:ring-orange-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddExtra}
+                      className="px-3 py-2 rounded-xl bg-stone-900 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer hover:bg-stone-800 shrink-0"
+                      aria-label="Agregar extra"
+                    >
+                      <Plus className="h-4 w-4" />
+                      <span className="hidden sm:inline">Añadir</span>
+                    </button>
+                  </div>
+                )}
 
                 {extras.length > 0 ? (
                   <ul className="divide-y divide-stone-100">
-                    {extras.map((extra) => (
-                      <li
-                        key={extra.id}
-                        className="py-2 flex items-center justify-between gap-2 text-sm"
-                      >
-                        <span className="font-medium truncate">
-                          {extra.name}
-                        </span>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-xs font-bold text-[#EA580C] tabular-nums">
-                            {extra.price > 0
-                              ? `+${formatPrice(extra.price)}`
-                              : 'Gratis'}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveExtra(extra.id)}
-                            className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
-                            aria-label={`Eliminar extra ${extra.name}`}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
-                      </li>
-                    ))}
+                    {extras.map((extra) => {
+                      const isExtraAvailable = extra.available !== false
+                      return (
+                        <li
+                          key={extra.id}
+                          className="py-2.5 flex items-center justify-between gap-2 text-sm"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <span
+                              className={`block font-medium truncate ${
+                                isExtraAvailable
+                                  ? 'text-stone-900'
+                                  : 'line-through text-stone-400'
+                              }`}
+                            >
+                              {extra.name}
+                            </span>
+                            <span
+                              className={`text-xs font-bold tabular-nums ${
+                                isExtraAvailable
+                                  ? 'text-[#EA580C]'
+                                  : 'text-stone-400'
+                              }`}
+                            >
+                              {extra.price > 0
+                                ? `+${formatPrice(extra.price)}`
+                                : 'Gratis'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={isExtraAvailable}
+                              onClick={() =>
+                                handleToggleExtraAvailability(extra.id)
+                              }
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer ${
+                                isExtraAvailable
+                                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                                  : 'bg-stone-100 text-stone-500 border-stone-200 hover:bg-stone-200'
+                              }`}
+                              title={
+                                isExtraAvailable
+                                  ? 'Pausar / marcar como agotado'
+                                  : 'Reactivar disponibilidad'
+                              }
+                            >
+                              <span
+                                className={`h-2 w-2 rounded-full ${
+                                  isExtraAvailable
+                                    ? 'bg-emerald-500'
+                                    : 'bg-stone-400'
+                                }`}
+                              />
+                              <span>
+                                {isExtraAvailable ? 'Disponible' : 'Agotado'}
+                              </span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveExtra(extra.id)}
+                              className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 cursor-pointer"
+                              aria-label={`Eliminar extra ${extra.name}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </div>
+                        </li>
+                      )
+                    })}
                   </ul>
                 ) : (
                   <p className="text-xs text-stone-400 text-center py-1">
-                    Aún no hay extras. Agrega adicionales opcionales arriba.
+                    Aún no hay extras. Agrega hasta {MAX_EXTRAS} adicionales
+                    opcionales arriba.
                   </p>
                 )}
               </div>

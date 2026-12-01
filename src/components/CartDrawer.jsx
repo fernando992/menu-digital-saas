@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import {
+  AlertTriangle,
   Bike,
+  Loader2,
   MessageCircle,
   Minus,
   Plus,
@@ -11,6 +13,7 @@ import {
 } from 'lucide-react'
 import { useTheme } from '../context/ThemeContext'
 import { useCart } from '../context/CartContext'
+import { isSupabaseConfigured, supabase } from '../lib/supabase'
 import {
   buildWhatsAppOrderUrl,
   formatPrice,
@@ -20,13 +23,23 @@ import {
 const PAYMENT_METHODS = ['Pago Móvil', 'Zelle', 'Efectivo', 'Binance']
 
 export function CartDrawer({ isOpen, onClose }) {
-  const { theme, store, shapeClasses } = useTheme()
-  const { items, subtotal, updateQuantity, removeItem, clearCart } = useCart()
+  const { theme, store, products, shapeClasses, refreshFromSupabase } =
+    useTheme()
+  const {
+    items,
+    subtotal,
+    updateQuantity,
+    removeItem,
+    clearCart,
+    syncCartWithLiveStock,
+  } = useCart()
 
   const [deliveryType, setDeliveryType] = useState('delivery')
   const [customerName, setCustomerName] = useState('')
   const [address, setAddress] = useState('')
   const [paymentMethod, setPaymentMethod] = useState(PAYMENT_METHODS[0])
+  const [checkingStock, setCheckingStock] = useState(false)
+  const [stockIssues, setStockIssues] = useState([])
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -50,9 +63,15 @@ export function CartDrawer({ isOpen, onClose }) {
   const total = subtotal + deliveryFee
   const primaryText = getContrastColor(theme.primaryColor)
 
-  const handleCheckout = (e) => {
+  const handleClose = () => {
+    setStockIssues([])
+    setError('')
+    onClose()
+  }
+
+  const handleCheckout = async (e) => {
     e.preventDefault()
-    if (!items.length) return
+    if (!items.length || checkingStock) return
 
     if (!customerName.trim()) {
       setError('Por favor ingresa tu nombre para identificar el pedido.')
@@ -64,25 +83,129 @@ export function CartDrawer({ isOpen, onClose }) {
     }
 
     setError('')
-    const url = buildWhatsAppOrderUrl({
-      whatsappNumber: store.whatsappNumber,
-      storeName: store.name,
-      items,
-      deliveryType,
-      customerName,
-      address,
-      paymentMethod,
-      subtotal,
-      deliveryFee,
-    })
+    setStockIssues([])
+    setCheckingStock(true)
 
-    window.open(url, '_blank', 'noopener,noreferrer')
+    try {
+      // 1. Validación de stock en tiempo real contra Supabase antes de abrir WhatsApp
+      const productIds = [...new Set(items.map((item) => item.productId))]
+      let liveById = {}
+
+      if (isSupabaseConfigured && supabase) {
+        const { data, error: queryError } = await supabase
+          .from('products')
+          .select('id, name, available, extras')
+          .in('id', productIds)
+
+        if (queryError) {
+          throw new Error(
+            'No pudimos verificar la disponibilidad actual. Intenta nuevamente.',
+          )
+        }
+
+        liveById = Object.fromEntries((data || []).map((row) => [row.id, row]))
+      } else {
+        liveById = Object.fromEntries(products.map((p) => [p.id, p]))
+      }
+
+      // 2. Comprobar productos y extras seleccionados
+      const issuesSet = new Set()
+      for (const item of items) {
+        const liveProd = liveById[item.productId]
+        if (!liveProd || liveProd.available === false) {
+          issuesSet.add(`Producto agotado: “${item.name}”`)
+          continue
+        }
+
+        const liveExtras = Array.isArray(liveProd.extras) ? liveProd.extras : []
+        const liveExtrasById = Object.fromEntries(
+          liveExtras.map((ex) => [ex.id, ex]),
+        )
+
+        for (const selectedExtra of item.extras || []) {
+          const liveExtra = liveExtrasById[selectedExtra.id]
+          if (!liveExtra || liveExtra.available === false) {
+            issuesSet.add(
+              `Extra agotado en “${item.name}”: ${selectedExtra.name}`,
+            )
+          }
+        }
+      }
+
+      const issues = Array.from(issuesSet)
+
+      // 3. Si algo se agotó, detener el envío, actualizar carrito y alertar claramente
+      if (issues.length > 0) {
+        syncCartWithLiveStock(liveById)
+        setStockIssues(issues)
+        refreshFromSupabase()
+        return
+      }
+
+      // 4. Todo disponible: construir enlace y abrir WhatsApp
+      const url = buildWhatsAppOrderUrl({
+        whatsappNumber: store.whatsappNumber,
+        storeName: store.name,
+        items,
+        deliveryType,
+        customerName,
+        address,
+        paymentMethod,
+        subtotal,
+        deliveryFee,
+      })
+
+      const opened = window.open(url, '_blank', 'noopener,noreferrer')
+      if (!opened) {
+        window.location.href = url
+      }
+    } catch (err) {
+      setError(
+        err.message || 'Ocurrió un error al validar tu pedido. Intenta de nuevo.',
+      )
+    } finally {
+      setCheckingStock(false)
+    }
   }
+
+  const stockAlertBox = stockIssues.length > 0 && (
+    <div
+      role="alert"
+      className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950 space-y-2.5"
+    >
+      <div className="flex items-start gap-2.5">
+        <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+        <div className="min-w-0">
+          <p className="text-sm font-bold leading-snug">
+            Actualizamos tu pedido por cambios de disponibilidad
+          </p>
+          <p className="text-xs text-amber-900/80 mt-0.5">
+            Mientras armabas tu carrito, lo siguiente se acaba de agotar y fue
+            retirado automáticamente:
+          </p>
+        </div>
+      </div>
+
+      <ul className="list-disc pl-6 space-y-1 text-xs font-semibold text-amber-950">
+        {stockIssues.map((msg) => (
+          <li key={msg}>{msg}</li>
+        ))}
+      </ul>
+
+      <button
+        type="button"
+        onClick={handleClose}
+        className={`w-full py-2.5 px-3 text-xs font-bold bg-amber-900 hover:bg-amber-950 text-white transition-colors cursor-pointer ${shapeClasses.button}`}
+      >
+        Volver al menú para elegir otra alternativa
+      </button>
+    </div>
+  )
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 animate-fade-in"
-      onClick={onClose}
+      onClick={handleClose}
       role="dialog"
       aria-modal="true"
       aria-labelledby="cart-drawer-title"
@@ -98,7 +221,10 @@ export function CartDrawer({ isOpen, onClose }) {
           style={{ backgroundColor: theme.cardBgColor }}
         >
           <div className="flex items-center gap-2">
-            <ShoppingBag className="h-5 w-5" style={{ color: theme.primaryColor }} />
+            <ShoppingBag
+              className="h-5 w-5"
+              style={{ color: theme.primaryColor }}
+            />
             <h2
               id="cart-drawer-title"
               className="font-editorial text-xl font-bold"
@@ -119,7 +245,7 @@ export function CartDrawer({ isOpen, onClose }) {
             )}
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               className="h-8 w-8 rounded-full flex items-center justify-center border border-black/10 cursor-pointer"
               aria-label="Cerrar carrito"
             >
@@ -128,37 +254,43 @@ export function CartDrawer({ isOpen, onClose }) {
           </div>
         </div>
 
-        {/* Empty State */}
+        {/* Empty State (also displays stock alert if the last item just sold out) */}
         {items.length === 0 ? (
-          <div className="p-10 text-center space-y-3">
-            <div
-              className="h-14 w-14 mx-auto rounded-full flex items-center justify-center border border-black/8"
-              style={{ backgroundColor: theme.cardBgColor }}
-            >
-              <ShoppingBag className="h-6 w-6 opacity-40" />
+          <div className="p-6 sm:p-8 space-y-5 overflow-y-auto">
+            {stockAlertBox}
+
+            <div className="py-4 text-center space-y-3">
+              <div
+                className="h-14 w-14 mx-auto rounded-full flex items-center justify-center border border-black/8"
+                style={{ backgroundColor: theme.cardBgColor }}
+              >
+                <ShoppingBag className="h-6 w-6 opacity-40" />
+              </div>
+              <p className="font-editorial text-lg font-bold">
+                Tu pedido está vacío
+              </p>
+              <p className="text-sm opacity-65">
+                Explora el menú y agrega tus platos favoritos para ordenar por
+                WhatsApp.
+              </p>
+              <button
+                type="button"
+                onClick={handleClose}
+                className={`mt-2 px-5 py-2.5 text-sm font-semibold cursor-pointer ${shapeClasses.button}`}
+                style={{
+                  backgroundColor: theme.primaryColor,
+                  color: primaryText,
+                }}
+              >
+                Volver al menú
+              </button>
             </div>
-            <p className="font-editorial text-lg font-bold">
-              Tu pedido está vacío
-            </p>
-            <p className="text-sm opacity-65">
-              Explora el menú y agrega tus platos favoritos para ordenar por
-              WhatsApp.
-            </p>
-            <button
-              type="button"
-              onClick={onClose}
-              className={`mt-2 px-5 py-2.5 text-sm font-semibold cursor-pointer ${shapeClasses.button}`}
-              style={{
-                backgroundColor: theme.primaryColor,
-                color: primaryText,
-              }}
-            >
-              Volver al menú
-            </button>
           </div>
         ) : (
           <form onSubmit={handleCheckout} className="flex flex-col flex-1 min-h-0">
             <div className="overflow-y-auto flex-1 p-5 space-y-5">
+              {stockAlertBox}
+
               {/* Cart Items */}
               <div className="space-y-2.5">
                 {items.map((item) => (
@@ -330,7 +462,9 @@ export function CartDrawer({ isOpen, onClose }) {
                       }}
                       placeholder="Ej. Urb. Los Palos Grandes, Av. 3, Edif. Ávila, Apto 4B"
                       className={`w-full px-3.5 py-2.5 text-sm border border-black/12 outline-none resize-none focus:ring-2 ${
-                        theme.cardShape === 'square' ? 'rounded-none' : 'rounded-xl'
+                        theme.cardShape === 'square'
+                          ? 'rounded-none'
+                          : 'rounded-xl'
                       }`}
                       style={{
                         backgroundColor: theme.cardBgColor,
@@ -419,14 +553,26 @@ export function CartDrawer({ isOpen, onClose }) {
             >
               <button
                 type="submit"
-                className={`w-full py-3.5 px-4 font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-transform active:scale-[0.98] cursor-pointer ${shapeClasses.button}`}
+                disabled={checkingStock}
+                className={`w-full py-3.5 px-4 font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-transform active:scale-[0.98] disabled:opacity-70 cursor-pointer ${shapeClasses.button}`}
                 style={{
                   backgroundColor: '#16A34A',
                   color: '#FFFFFF',
                 }}
               >
-                <MessageCircle className="h-5 w-5" />
-                <span>Enviar pedido por WhatsApp · {formatPrice(total)}</span>
+                {checkingStock ? (
+                  <>
+                    <Loader2 className="h-5 w-5 animate-spin" />
+                    <span>Verificando disponibilidad...</span>
+                  </>
+                ) : (
+                  <>
+                    <MessageCircle className="h-5 w-5" />
+                    <span>
+                      Enviar pedido por WhatsApp · {formatPrice(total)}
+                    </span>
+                  </>
+                )}
               </button>
             </div>
           </form>
