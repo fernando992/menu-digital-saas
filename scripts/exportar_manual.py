@@ -1,31 +1,44 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Exportador Ejecutivo de Documentación (Markdown -> Word .docx y HTML imprimible a .pdf)
-Convierte ERS_MANUAL_SISTEMA.md en:
-  1. ERS_MANUAL_SISTEMA.docx (Documento Microsoft Word nativo — sin requerir librerías externas)
-  2. ERS_MANUAL_SISTEMA_IMPRIMIBLE.html (Listo para abrir en navegador y Guardar como PDF limpio)
+Exportador Ejecutivo a Microsoft Word (.docx) usando python-docx
+Lee ERS_MANUAL_SISTEMA.md y genera ERS_Menu_Digital.docx con formato editorial profesional
+(estilos jerárquicos, tablas con cabeceras oscuras y filas alternadas, recuadros de aviso,
+encabezado/pie de página y acta de conformidad lista para firmar).
 
 Uso:
+  pip install python-docx
   python scripts/exportar_manual.py
 """
 
 from __future__ import annotations
 
-import html
 import re
-import zipfile
+import subprocess
+import sys
 from pathlib import Path
+
+try:
+    import docx
+except ImportError:
+    print("Instalando python-docx...")
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "python-docx"])
+    import docx
+
+from docx import Document
+from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import nsdecls, qn
+from docx.shared import Inches, Pt, RGBColor
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SOURCE_MD = ROOT_DIR / "ERS_MANUAL_SISTEMA.md"
-OUTPUT_DOCX = ROOT_DIR / "ERS_MANUAL_SISTEMA.docx"
-OUTPUT_HTML = ROOT_DIR / "ERS_MANUAL_SISTEMA_IMPRIMIBLE.html"
+OUTPUT_DOCX = ROOT_DIR / "ERS_Menu_Digital.docx"
+
+TOKEN_RE = re.compile(r"(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)")
 
 
-# ---------------------------------------------------------------------------
-# 1. PARSER LIGERO DE MARKDOWN ESTRUCTURADO
-# ---------------------------------------------------------------------------
 def parse_markdown_blocks(md_text: str) -> list[dict]:
     lines = md_text.splitlines()
     blocks: list[dict] = []
@@ -36,37 +49,44 @@ def parse_markdown_blocks(md_text: str) -> list[dict]:
         line = lines[i].rstrip()
         stripped = line.strip()
 
-        if not stripped:
+        if not stripped or stripped == "<br>":
             i += 1
             continue
 
-        # Regla horizontal
         if re.match(r"^-{3,}$", stripped):
             blocks.append({"type": "hr"})
             i += 1
             continue
 
-        # Encabezados
         heading_match = re.match(r"^(#{1,4})\s+(.*)$", stripped)
         if heading_match:
-            level = len(heading_match.group(1))
-            blocks.append({"type": "heading", "level": level, "text": heading_match.group(2).strip()})
+            blocks.append(
+                {
+                    "type": "heading",
+                    "level": len(heading_match.group(1)),
+                    "text": heading_match.group(2).strip(),
+                }
+            )
             i += 1
             continue
 
-        # Tablas Markdown
-        if stripped.startswith("|") and i + 1 < n and re.match(r"^\|\s*[:\-]+", lines[i + 1].strip()):
-            headers = [cell.strip() for cell in stripped.strip("|").split("|")]
-            i += 2  # Saltar fila separadora
+        if (
+            stripped.startswith("|")
+            and i + 1 < n
+            and re.match(r"^\|\s*[:\-]+", lines[i + 1].strip())
+        ):
+            headers = [c.strip() for c in stripped.strip("|").split("|")]
+            i += 2
             rows = []
             while i < n and lines[i].strip().startswith("|"):
-                row_cells = [cell.strip() for cell in lines[i].strip().strip("|").split("|")]
+                row_cells = [
+                    c.strip() for c in lines[i].strip().strip("|").split("|")
+                ]
                 rows.append(row_cells)
                 i += 1
             blocks.append({"type": "table", "headers": headers, "rows": rows})
             continue
 
-        # Citas / Notas destacadas (>)
         if stripped.startswith(">"):
             quote_lines = []
             while i < n and lines[i].strip().startswith(">"):
@@ -74,10 +94,9 @@ def parse_markdown_blocks(md_text: str) -> list[dict]:
                 if clean_q:
                     quote_lines.append(clean_q)
                 i += 1
-            blocks.append({"type": "quote", "text": " ".join(quote_lines)})
+            blocks.append({"type": "quote", "text": "\n".join(quote_lines)})
             continue
 
-        # Listas con viñetas o numeradas
         list_match = re.match(r"^(\s*)([-*]|\d+\.)\s+(.*)$", line)
         if list_match:
             items = []
@@ -86,23 +105,23 @@ def parse_markdown_blocks(md_text: str) -> list[dict]:
                 m = re.match(r"^(\s*)([-*]|\d+\.)\s+(.*)$", lines[i])
                 if not m:
                     break
-                items.append(m.group(3).strip())
+                items.append(m[3].strip())
                 i += 1
             blocks.append({"type": "list", "ordered": ordered, "items": items})
             continue
 
-        # Párrafo estándar
         para_lines = [stripped]
         i += 1
         while i < n:
             nxt = lines[i].strip()
             if (
                 not nxt
+                or nxt == "<br>"
                 or nxt.startswith("#")
                 or nxt.startswith("|")
                 or nxt.startswith(">")
                 or re.match(r"^-{3,}$", nxt)
-                or re.match(r"^([-*]|\d+\.)\s+", nxt)
+                or re.match(r"^(\s*)([-*]|\d+\.)\s+", lines[i])
             ):
                 break
             para_lines.append(nxt)
@@ -112,25 +131,14 @@ def parse_markdown_blocks(md_text: str) -> list[dict]:
     return blocks
 
 
-# ---------------------------------------------------------------------------
-# 2. GENERADOR NATIVO DE WORD (.DOCX) VÍA OPENXML (CERO DEPENDENCIAS EXTERNAS)
-# ---------------------------------------------------------------------------
-TOKEN_RE = re.compile(r"(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)")
-
-
-def xml_escape(text: str) -> str:
-    return (
-        text.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace('"', "&quot;")
-    )
-
-
-def build_runs_xml(text: str, default_color: str = "1C1917", size_half_pts: int = 22) -> str:
-    text = text.replace("<br>", "\n")
-    parts = TOKEN_RE.split(text)
-    runs_xml = []
+def add_formatted_runs(
+    paragraph,
+    text: str,
+    color_rgb: RGBColor = RGBColor(0x1C, 0x19, 0x17),
+    font_size_pt: float = 10.5,
+) -> None:
+    normalized = text.replace("<br>", "\n")
+    parts = TOKEN_RE.split(normalized)
 
     for part in parts:
         if not part:
@@ -150,345 +158,190 @@ def build_runs_xml(text: str, default_color: str = "1C1917", size_half_pts: int 
             mono = True
             content = part[1:-1]
 
-        rpr = [
-            f'<w:rFonts w:ascii="{"Consolas" if mono else "Calibri"}" w:hAnsi="{"Consolas" if mono else "Calibri"}"/>',
-            f'<w:color w:val="{default_color}"/>',
-            f'<w:sz w:val="{size_half_pts - 2 if mono else size_half_pts}"/>',
-        ]
-        if bold:
-            rpr.append("<w:b/>")
-        if italic:
-            rpr.append("<w:i/>")
-
-        lines = content.split("\n")
-        inner = []
-        for idx, seg in enumerate(lines):
+        segments = content.split("\n")
+        for idx, seg in enumerate(segments):
             if idx > 0:
-                inner.append("<w:br/>")
-            inner.append(f'<w:t xml:space="preserve">{xml_escape(seg)}</w:t>')
+                paragraph.add_run().add_break()
+            if seg:
+                run = paragraph.add_run(seg)
+                run.bold = bold
+                run.italic = italic
+                run.font.name = "Consolas" if mono else "Calibri"
+                run.font.size = Pt(font_size_pt - 1 if mono else font_size_pt)
+                run.font.color.rgb = (
+                    RGBColor(0x9A, 0x34, 0x12) if mono else color_rgb
+                )
 
-        runs_xml.append(f"<w:r><w:rPr>{''.join(rpr)}</w:rPr>{''.join(inner)}</w:r>")
 
-    return "".join(runs_xml)
+def set_cell_shading(cell, hex_color: str) -> None:
+    shading = parse_xml(f'<w:shd {nsdecls("w")} w:fill="{hex_color}"/>')
+    cell._tc.get_or_add_tcPr().append(shading)
 
 
-def generate_docx(blocks: list[dict], output_path: Path) -> None:
-    body_parts = []
+def set_cell_margins(cell, top=100, bottom=100, left=140, right=140) -> None:
+    tcPr = cell._tc.get_or_add_tcPr()
+    tcMar = OxmlElement("w:tcMar")
+    for side, val in (("top", top), ("bottom", bottom), ("left", left), ("right", right)):
+        node = OxmlElement(f"w:{side}")
+        node.set(qn("w:w"), str(val))
+        node.set(qn("w:type"), "dxa")
+        tcMar.append(node)
+    tcPr.append(tcMar)
+
+
+def set_table_borders(table) -> None:
+    tblPr = table._tbl.tblPr
+    borders = parse_xml(
+        f"""
+        <w:tblBorders {nsdecls("w")}>
+          <w:top w:val="single" w:sz="6" w:space="0" w:color="D6D3D1"/>
+          <w:left w:val="single" w:sz="6" w:space="0" w:color="D6D3D1"/>
+          <w:bottom w:val="single" w:sz="6" w:space="0" w:color="D6D3D1"/>
+          <w:right w:val="single" w:sz="6" w:space="0" w:color="D6D3D1"/>
+          <w:insideH w:val="single" w:sz="4" w:space="0" w:color="E7E5E4"/>
+          <w:insideV w:val="single" w:sz="4" w:space="0" w:color="E7E5E4"/>
+        </w:tblBorders>
+        """
+    )
+    tblPr.append(borders)
+
+
+def build_word_document(blocks: list[dict], output_path: Path) -> None:
+    doc = Document()
+
+    for section in doc.sections:
+        section.top_margin = Inches(0.85)
+        section.bottom_margin = Inches(0.85)
+        section.left_margin = Inches(0.85)
+        section.right_margin = Inches(0.85)
+
+        header_p = section.header.paragraphs[0]
+        header_p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        h_run = header_p.add_run(
+            "Especificación del Sistema y Manual Operativo · Menú Digital"
+        )
+        h_run.font.name = "Calibri"
+        h_run.font.size = Pt(8.5)
+        h_run.font.color.rgb = RGBColor(0x78, 0x71, 0x6C)
+
+    normal_style = doc.styles["Normal"]
+    normal_style.font.name = "Calibri"
+    normal_style.font.size = Pt(10.5)
 
     for block in blocks:
         btype = block["type"]
 
         if btype == "heading":
             lvl = block["level"]
-            sizes = {1: 36, 2: 28, 3: 24, 4: 22}
-            colors = {1: "9A3412", 2: "1C1917", 3: "44403C", 4: "EA580C"}
-            before = {1: 240, 2: 280, 3: 200, 4: 160}[lvl]
-            after = {1: 120, 2: 120, 3: 80, 4: 60}[lvl]
-            border = (
-                '<w:pBdr><w:bottom w:val="single" w:sz="8" w:space="4" w:color="FED7AA"/></w:pBdr>'
-                if lvl in (1, 2)
-                else ""
+            p = doc.add_heading(level=min(lvl, 4))
+            p.paragraph_format.keep_with_next = True
+            p.paragraph_format.space_before = Pt({1: 14, 2: 16, 3: 12, 4: 10}[lvl])
+            p.paragraph_format.space_after = Pt({1: 6, 2: 6, 3: 4, 4: 3}[lvl])
+
+            colors = {
+                1: RGBColor(0x9A, 0x34, 0x12),
+                2: RGBColor(0x1C, 0x19, 0x17),
+                3: RGBColor(0x44, 0x40, 0x3C),
+                4: RGBColor(0xEA, 0x58, 0x0C),
+            }
+            sizes = {1: 19, 2: 14.5, 3: 12, 4: 11}
+            add_formatted_runs(
+                p, f"**{block['text']}**", colors[lvl], sizes[lvl]
             )
-            runs = build_runs_xml(f"**{block['text']}**", colors[lvl], sizes[lvl])
-            body_parts.append(
-                f'<w:p><w:pPr><w:keepNext/><w:spacing w:before="{before}" w:after="{after}"/>{border}</w:pPr>{runs}</w:p>'
-            )
+
+            if lvl in (1, 2):
+                pBdr = parse_xml(
+                    f'<w:pBdr {nsdecls("w")}><w:bottom w:val="single" w:sz="8" w:space="4" w:color="FED7AA"/></w:pBdr>'
+                )
+                p._p.get_or_add_pPr().append(pBdr)
 
         elif btype == "paragraph":
-            runs = build_runs_xml(block["text"], "1C1917", 22)
-            body_parts.append(
-                f'<w:p><w:pPr><w:spacing w:before="60" w:after="120" w:line="276" w:lineRule="auto"/></w:pPr>{runs}</w:p>'
-            )
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(2)
+            p.paragraph_format.space_after = Pt(6)
+            p.paragraph_format.line_spacing = 1.18
+            add_formatted_runs(p, block["text"])
 
         elif btype == "quote":
-            runs = build_runs_xml(block["text"], "7C2D12", 21)
-            body_parts.append(
-                '<w:p><w:pPr>'
-                '<w:ind w:left="360" w:right="240"/>'
-                '<w:shd w:val="clear" w:color="auto" w:fill="FFF7ED"/>'
-                '<w:pBdr><w:left w:val="single" w:sz="18" w:space="12" w:color="EA580C"/></w:pBdr>'
-                '<w:spacing w:before="120" w:after="140" w:line="264" w:lineRule="auto"/>'
-                f'</w:pPr>{runs}</w:p>'
+            p = doc.add_paragraph()
+            p.paragraph_format.left_indent = Inches(0.25)
+            p.paragraph_format.right_indent = Inches(0.15)
+            p.paragraph_format.space_before = Pt(6)
+            p.paragraph_format.space_after = Pt(8)
+            pPr = p._p.get_or_add_pPr()
+            pPr.append(
+                parse_xml(
+                    f'<w:shd {nsdecls("w")} w:val="clear" w:color="auto" w:fill="FFF7ED"/>'
+                )
+            )
+            pPr.append(
+                parse_xml(
+                    f'<w:pBdr {nsdecls("w")}><w:left w:val="single" w:sz="18" w:space="10" w:color="EA580C"/></w:pBdr>'
+                )
+            )
+            add_formatted_runs(
+                p, block["text"], RGBColor(0x7C, 0x2D, 0x12), 10
             )
 
         elif btype == "list":
             for idx, item in enumerate(block["items"], start=1):
+                p = doc.add_paragraph()
+                p.paragraph_format.left_indent = Inches(0.28)
+                p.paragraph_format.first_line_indent = Inches(-0.16)
+                p.paragraph_format.space_before = Pt(1.5)
+                p.paragraph_format.space_after = Pt(4)
+                p.paragraph_format.line_spacing = 1.15
                 prefix = f"{idx}. " if block["ordered"] else "• "
-                runs = build_runs_xml(f"**{prefix}**{item}", "1C1917", 22)
-                body_parts.append(
-                    f'<w:p><w:pPr><w:ind w:left="360" w:hanging="220"/><w:spacing w:before="40" w:after="80" w:line="264" w:lineRule="auto"/></w:pPr>{runs}</w:p>'
-                )
+                add_formatted_runs(p, f"**{prefix}**{item}")
 
         elif btype == "table":
-            rows_xml = []
-            # Header row
-            h_cells = []
-            for h in block["headers"]:
-                h_runs = build_runs_xml(f"**{h}**", "FFFFFF", 21)
-                h_cells.append(
-                    '<w:tc><w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="292524"/>'
-                    '<w:tcMar><w:top w:w="100" w:type="dxa"/><w:bottom w:w="100" w:type="dxa"/>'
-                    '<w:left w:w="140" w:type="dxa"/><w:right w:w="140" w:type="dxa"/></w:tcMar></w:tcPr>'
-                    f'<w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr>{h_runs}</w:p></w:tc>'
-                )
-            rows_xml.append(f"<w:tr><w:trPr><w:tblHeader/></w:trPr>{''.join(h_cells)}</w:tr>")
+            cols = len(block["headers"])
+            table = doc.add_table(rows=1 + len(block["rows"]), cols=cols)
+            table.alignment = WD_TABLE_ALIGNMENT.CENTER
+            set_table_borders(table)
 
-            # Data rows
-            for r_idx, row in enumerate(block["rows"]):
-                fill = "FAF8F5" if r_idx % 2 == 1 else "FFFFFF"
-                d_cells = []
-                for cell in row:
-                    c_runs = build_runs_xml(cell, "1C1917", 20)
-                    d_cells.append(
-                        f'<w:tc><w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="{fill}"/>'
-                        '<w:tcMar><w:top w:w="90" w:type="dxa"/><w:bottom w:w="90" w:type="dxa"/>'
-                        '<w:left w:w="140" w:type="dxa"/><w:right w:w="140" w:type="dxa"/></w:tcMar></w:tcPr>'
-                        f'<w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr>{c_runs}</w:p></w:tc>'
+            hdr_cells = table.rows[0].cells
+            for c_idx, header_text in enumerate(block["headers"]):
+                cell = hdr_cells[c_idx]
+                set_cell_shading(cell, "292524")
+                set_cell_margins(cell, 110, 110, 140, 140)
+                p = cell.paragraphs[0]
+                p.paragraph_format.space_before = Pt(1)
+                p.paragraph_format.space_after = Pt(1)
+                add_formatted_runs(
+                    p, f"**{header_text}**", RGBColor(0xFF, 0xFF, 0xFF), 10
+                )
+
+            for r_idx, row_data in enumerate(block["rows"]):
+                row_cells = table.rows[r_idx + 1].cells
+                bg = "FAF8F5" if r_idx % 2 == 1 else "FFFFFF"
+                for c_idx in range(cols):
+                    val = row_data[c_idx] if c_idx < len(row_data) else ""
+                    cell = row_cells[c_idx]
+                    set_cell_shading(cell, bg)
+                    set_cell_margins(cell, 95, 95, 140, 140)
+                    p = cell.paragraphs[0]
+                    p.paragraph_format.space_before = Pt(1)
+                    p.paragraph_format.space_after = Pt(1)
+                    add_formatted_runs(
+                        p, val, RGBColor(0x1C, 0x19, 0x17), 9.8
                     )
-                rows_xml.append(f"<w:tr>{''.join(d_cells)}</w:tr>")
 
-            body_parts.append(
-                '<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/>'
-                '<w:tblBorders>'
-                '<w:top w:val="single" w:sz="6" w:space="0" w:color="D6D3D1"/>'
-                '<w:left w:val="single" w:sz="6" w:space="0" w:color="D6D3D1"/>'
-                '<w:bottom w:val="single" w:sz="6" w:space="0" w:color="D6D3D1"/>'
-                '<w:right w:val="single" w:sz="6" w:space="0" w:color="D6D3D1"/>'
-                '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="E7E5E4"/>'
-                '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="E7E5E4"/>'
-                '</w:tblBorders></w:tblPr>'
-                f"{''.join(rows_xml)}</w:tbl>"
-                '<w:p><w:pPr><w:spacing w:before="60" w:after="60"/></w:pPr></w:p>'
-            )
+            spacer = doc.add_paragraph()
+            spacer.paragraph_format.space_before = Pt(2)
+            spacer.paragraph_format.space_after = Pt(4)
 
-    document_xml = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-        f"<w:body>{''.join(body_parts)}"
-        '<w:sectPr>'
-        '<w:pgSz w:w="12240" w:h="15840"/>'
-        '<w:pgMar w:top="1260" w:right="1260" w:bottom="1260" w:left="1260"/>'
-        '</w:sectPr></w:body></w:document>'
-    )
-
-    content_types_xml = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-        '<Default Extension="xml" ContentType="application/xml"/>'
-        '<Override PartName="/word/document.xml" '
-        'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
-        '</Types>'
-    )
-
-    rels_xml = (
-        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-        '<Relationship Id="rId1" '
-        'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
-        'Target="word/document.xml"/>'
-        '</Relationships>'
-    )
-
-    with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as docx:
-        docx.writestr("[Content_Types].xml", content_types_xml)
-        docx.writestr("_rels/.rels", rels_xml)
-        docx.writestr("word/document.xml", document_xml)
-
-
-# ---------------------------------------------------------------------------
-# 3. GENERADOR DE HTML IMPRIMIBLE A PDF EJECUTIVO
-# ---------------------------------------------------------------------------
-def format_inline_html(text: str) -> str:
-    sentinel_br = "__BR_TAG__"
-    text = text.replace("<br>", sentinel_br)
-    escaped = html.escape(text)
-    escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
-    escaped = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", escaped)
-    escaped = re.sub(r"`([^`]+)`", r"<code>\1</code>", escaped)
-    return escaped.replace(sentinel_br, "<br>")
-
-
-def generate_printable_html(blocks: list[dict], output_path: Path) -> None:
-    parts = []
-    for block in blocks:
-        btype = block["type"]
-        if btype == "heading":
-            lvl = block["level"]
-            parts.append(f"<h{lvl}>{format_inline_html(block['text'])}</h{lvl}>")
-        elif btype == "paragraph":
-            parts.append(f"<p>{format_inline_html(block['text'])}</p>")
-        elif btype == "quote":
-            parts.append(f"<blockquote>{format_inline_html(block['text'])}</blockquote>")
-        elif btype == "hr":
-            parts.append("<hr />")
-        elif btype == "list":
-            tag = "ol" if block["ordered"] else "ul"
-            li = "".join(f"<li>{format_inline_html(it)}</li>" for it in block["items"])
-            parts.append(f"<{tag}>{li}</{tag}>")
-        elif btype == "table":
-            ths = "".join(f"<th>{format_inline_html(h)}</th>" for h in block["headers"])
-            trs = []
-            for row in block["rows"]:
-                tds = "".join(f"<td>{format_inline_html(c)}</td>" for c in row)
-                trs.append(f"<tr>{tds}</tr>")
-            parts.append(f"<table><thead><tr>{ths}</tr></thead><tbody>{''.join(trs)}</tbody></table>")
-
-    html_doc = f"""<!doctype html>
-<html lang="es">
-<head>
-  <meta charset="utf-8" />
-  <title>Especificación del Sistema y Manual Operativo</title>
-  <style>
-    @page {{
-      size: letter;
-      margin: 20mm 18mm;
-    }}
-    body {{
-      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-      color: #1c1917;
-      background: #faf8f5;
-      margin: 0;
-      padding: 32px 16px;
-      line-height: 1.62;
-      font-size: 14px;
-    }}
-    .sheet {{
-      max-width: 820px;
-      margin: 0 auto;
-      background: #ffffff;
-      padding: 48px 56px;
-      border-radius: 16px;
-      box-shadow: 0 10px 30px rgba(28, 25, 23, 0.07);
-    }}
-    h1 {{
-      font-size: 26px;
-      color: #9a3412;
-      margin: 0 0 6px;
-      letter-spacing: -0.02em;
-    }}
-    h2 {{
-      font-size: 19px;
-      color: #1c1917;
-      margin-top: 30px;
-      padding-bottom: 6px;
-      border-bottom: 2px solid #fed7aa;
-      break-after: avoid;
-    }}
-    h3 {{
-      font-size: 15.5px;
-      color: #44403c;
-      margin-top: 22px;
-      break-after: avoid;
-    }}
-    h4 {{
-      font-size: 14px;
-      color: #ea580c;
-      margin-top: 18px;
-      margin-bottom: 6px;
-      break-after: avoid;
-    }}
-    p, li {{
-      color: #292524;
-    }}
-    ul, ol {{
-      padding-left: 22px;
-    }}
-    li {{
-      margin-bottom: 6px;
-    }}
-    code {{
-      font-family: Consolas, monospace;
-      font-size: 12.5px;
-      background: #f5f5f4;
-      padding: 2px 6px;
-      border-radius: 5px;
-      color: #9a3412;
-    }}
-    blockquote {{
-      margin: 16px 0;
-      padding: 12px 16px;
-      background: #fff7ed;
-      border-left: 4px solid #ea580c;
-      border-radius: 0 10px 10px 0;
-      color: #7c2d12;
-      break-inside: avoid;
-    }}
-    table {{
-      width: 100%;
-      border-collapse: collapse;
-      margin: 16px 0 22px;
-      font-size: 13px;
-      break-inside: avoid;
-    }}
-    th {{
-      background: #292524;
-      color: #ffffff;
-      text-align: left;
-      padding: 10px 12px;
-      font-weight: 600;
-    }}
-    td {{
-      padding: 9px 12px;
-      border-bottom: 1px solid #e7e5e4;
-      vertical-align: top;
-    }}
-    tbody tr:nth-child(even) td {{
-      background: #faf8f5;
-    }}
-    hr {{
-      border: 0;
-      border-top: 1px solid #e7e5e4;
-      margin: 24px 0;
-    }}
-    .print-bar {{
-      max-width: 820px;
-      margin: 0 auto 16px;
-      display: flex;
-      justify-content: flex-end;
-    }}
-    .print-btn {{
-      background: #ea580c;
-      color: #ffffff;
-      border: 0;
-      padding: 10px 18px;
-      border-radius: 10px;
-      font-weight: 600;
-      cursor: pointer;
-      font-size: 13px;
-    }}
-    @media print {{
-      body {{ background: #ffffff; padding: 0; }}
-      .sheet {{ box-shadow: none; padding: 0; max-width: none; }}
-      .print-bar {{ display: none; }}
-    }}
-  </style>
-</head>
-<body>
-  <div class="print-bar">
-    <button class="print-btn" onclick="window.print()">Imprimir / Guardar como PDF</button>
-  </div>
-  <main class="sheet">
-    {''.join(parts)}
-  </main>
-</body>
-</html>
-"""
-    output_path.write_text(html_doc, encoding="utf-8")
+    doc.save(str(output_path))
 
 
 def main() -> None:
     if not SOURCE_MD.exists():
-        raise FileNotFoundError(f"No se encontró el archivo fuente: {SOURCE_MD}")
+        raise FileNotFoundError(f"No se encontró: {SOURCE_MD}")
 
     md_text = SOURCE_MD.read_text(encoding="utf-8")
     blocks = parse_markdown_blocks(md_text)
-
-    generate_docx(blocks, OUTPUT_DOCX)
-    generate_printable_html(blocks, OUTPUT_HTML)
-
-    print(f"[OK] Word (.docx) generado en: {OUTPUT_DOCX}")
-    print(f"[OK] HTML imprimible a PDF generado en: {OUTPUT_HTML}")
+    build_word_document(blocks, OUTPUT_DOCX)
+    print(f"[OK] Documento Word generado en: {OUTPUT_DOCX}")
 
 
 if __name__ == "__main__":
