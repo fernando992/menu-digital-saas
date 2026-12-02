@@ -276,7 +276,7 @@ export function AdminVisualTab({ onNotify }) {
       {/* BRAND IMAGES (LOGO & COVER) */}
       <section className="bg-white rounded-2xl border border-stone-200 p-4 space-y-4">
         <h2 className="text-xs font-bold uppercase tracking-wider text-stone-500">
-          Imágenes de Marca (.webp máx. 1000px en bucket menu-images)
+          Imágenes de Marca (.webp máx. 800px en bucket menu-images)
         </h2>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

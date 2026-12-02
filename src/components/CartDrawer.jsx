@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import {
   AlertTriangle,
   Bike,
+  Clock,
   Loader2,
   MessageCircle,
   Minus,
@@ -20,7 +21,38 @@ import {
   getContrastColor,
 } from '../utils/whatsapp'
 
-const PAYMENT_METHODS = ['Pago Móvil', 'Zelle', 'Efectivo', 'Binance']
+const NAME_ALLOWED_REGEX = /^[a-zA-ZáéíóúÁÉÍÓÚüÜñÑ\s]+$/
+const NAME_DISALLOWED_CHARS = /[^a-zA-ZáéíóúÁÉÍÓÚüÜñÑ\s]/g
+
+const ADDRESS_ALLOWED_REGEX = /^[a-zA-Z0-9áéíóúÁÉÍÓÚüÜñÑ\s.,#\-/]+$/
+const ADDRESS_ALPHA_WORDS_REGEX = /[a-zA-ZáéíóúÁÉÍÓÚüÜñÑ]{2,}/g
+
+function validateCustomerName(value) {
+  const trimmed = value.trim()
+  if (!trimmed || !NAME_ALLOWED_REGEX.test(trimmed)) {
+    return 'Ingresa un nombre y apellido válido, solo letras.'
+  }
+  const realLettersCount = trimmed.replace(/\s+/g, '').length
+  if (realLettersCount < 3) {
+    return 'Ingresa un nombre y apellido válido, solo letras (mínimo 3 caracteres).'
+  }
+  return ''
+}
+
+function validateDeliveryAddress(value) {
+  const trimmed = value.trim()
+  if (trimmed.length < 10) {
+    return 'Ingresa una dirección de entrega completa (mínimo 10 caracteres).'
+  }
+  if (!ADDRESS_ALLOWED_REGEX.test(trimmed)) {
+    return 'La dirección solo puede incluir letras, números y signos básicos (. , # - /).'
+  }
+  const alphaWords = trimmed.match(ADDRESS_ALPHA_WORDS_REGEX) || []
+  if (alphaWords.length < 2) {
+    return 'Ingresa una dirección coherente con al menos 2 palabras (ej. Urb. Los Palos Grandes, Edif. Ávila).'
+  }
+  return ''
+}
 
 export function CartDrawer({ isOpen, onClose }) {
   const { theme, store, products, shapeClasses, refreshFromSupabase } =
@@ -34,10 +66,23 @@ export function CartDrawer({ isOpen, onClose }) {
     syncCartWithLiveStock,
   } = useCart()
 
-  const [deliveryType, setDeliveryType] = useState('delivery')
+  const deliveryEnabled = store.deliveryEnabled !== false
+  const pickupEnabled = store.pickupEnabled !== false
+  const availablePaymentMethods =
+    Array.isArray(store.paymentMethods) && store.paymentMethods.length > 0
+      ? store.paymentMethods
+      : ['Pago Móvil', 'Zelle', 'Efectivo', 'Binance']
+
+  const [selectedDeliveryType, setSelectedDeliveryType] = useState(
+    deliveryEnabled ? 'delivery' : 'pickup',
+  )
   const [customerName, setCustomerName] = useState('')
+  const [nameError, setNameError] = useState('')
   const [address, setAddress] = useState('')
-  const [paymentMethod, setPaymentMethod] = useState(PAYMENT_METHODS[0])
+  const [addressError, setAddressError] = useState('')
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState(
+    availablePaymentMethods[0],
+  )
   const [checkingStock, setCheckingStock] = useState(false)
   const [stockIssues, setStockIssues] = useState([])
   const [error, setError] = useState('')
@@ -58,7 +103,20 @@ export function CartDrawer({ isOpen, onClose }) {
 
   if (!isOpen) return null
 
-  const isDelivery = deliveryType === 'delivery'
+  // Resolve active delivery type & payment method dynamically against admin config
+  const deliveryType =
+    deliveryEnabled && pickupEnabled
+      ? selectedDeliveryType
+      : deliveryEnabled
+        ? 'delivery'
+        : 'pickup'
+
+  const paymentMethod = availablePaymentMethods.includes(selectedPaymentMethod)
+    ? selectedPaymentMethod
+    : availablePaymentMethods[0]
+
+  const isStoreClosed = store.isOpen === false
+  const isDelivery = deliveryType === 'delivery' && deliveryEnabled
   const deliveryFee = isDelivery ? Number(store.deliveryFee || 0) : 0
   const total = subtotal + deliveryFee
   const primaryText = getContrastColor(theme.primaryColor)
@@ -66,19 +124,43 @@ export function CartDrawer({ isOpen, onClose }) {
   const handleClose = () => {
     setStockIssues([])
     setError('')
+    setNameError('')
+    setAddressError('')
     onClose()
+  }
+
+  const handleNameChange = (e) => {
+    const raw = e.target.value
+    if (NAME_DISALLOWED_CHARS.test(raw)) {
+      const sanitized = raw.replace(NAME_DISALLOWED_CHARS, '')
+      setCustomerName(sanitized)
+      setNameError('Ingresa un nombre y apellido válido, solo letras.')
+    } else {
+      setCustomerName(raw)
+      if (nameError) setNameError('')
+    }
+    if (error) setError('')
+  }
+
+  const handleAddressChange = (e) => {
+    setAddress(e.target.value)
+    if (addressError) setAddressError('')
+    if (error) setError('')
   }
 
   const handleCheckout = async (e) => {
     e.preventDefault()
-    if (!items.length || checkingStock) return
+    if (!items.length || checkingStock || isStoreClosed) return
 
-    if (!customerName.trim()) {
-      setError('Por favor ingresa tu nombre para identificar el pedido.')
-      return
-    }
-    if (isDelivery && !address.trim()) {
-      setError('Por favor ingresa la dirección o referencia de entrega.')
+    // 1. Strict client-side validation
+    const nextNameError = validateCustomerName(customerName)
+    const nextAddressError = isDelivery ? validateDeliveryAddress(address) : ''
+
+    setNameError(nextNameError)
+    setAddressError(nextAddressError)
+
+    if (nextNameError || nextAddressError) {
+      setError('Revisa los campos marcados antes de enviar tu pedido.')
       return
     }
 
@@ -87,28 +169,45 @@ export function CartDrawer({ isOpen, onClose }) {
     setCheckingStock(true)
 
     try {
-      // 1. Validación de stock en tiempo real contra Supabase antes de abrir WhatsApp
+      // 2. Real-time stock & store open-state validation against Supabase
       const productIds = [...new Set(items.map((item) => item.productId))]
       let liveById = {}
 
       if (isSupabaseConfigured && supabase) {
-        const { data, error: queryError } = await supabase
-          .from('products')
-          .select('id, name, available, extras')
-          .in('id', productIds)
+        const [productsRes, settingsRes] = await Promise.all([
+          supabase
+            .from('products')
+            .select('id, name, available, extras')
+            .in('id', productIds),
+          supabase
+            .from('store_settings')
+            .select('is_open')
+            .eq('id', 1)
+            .maybeSingle(),
+        ])
 
-        if (queryError) {
+        if (productsRes.error) {
           throw new Error(
             'No pudimos verificar la disponibilidad actual. Intenta nuevamente.',
           )
         }
 
-        liveById = Object.fromEntries((data || []).map((row) => [row.id, row]))
+        if (settingsRes.data && settingsRes.data.is_open === false) {
+          await refreshFromSupabase()
+          setError(
+            'El local acaba de cerrar su recepción de pedidos en este momento.',
+          )
+          return
+        }
+
+        liveById = Object.fromEntries(
+          (productsRes.data || []).map((row) => [row.id, row]),
+        )
       } else {
         liveById = Object.fromEntries(products.map((p) => [p.id, p]))
       }
 
-      // 2. Comprobar productos y extras seleccionados
+      // 3. Check products and selected extras availability
       const issuesSet = new Set()
       for (const item of items) {
         const liveProd = liveById[item.productId]
@@ -134,7 +233,7 @@ export function CartDrawer({ isOpen, onClose }) {
 
       const issues = Array.from(issuesSet)
 
-      // 3. Si algo se agotó, detener el envío, actualizar carrito y alertar claramente
+      // 4. Stop checkout if anything just sold out
       if (issues.length > 0) {
         syncCartWithLiveStock(liveById)
         setStockIssues(issues)
@@ -142,14 +241,14 @@ export function CartDrawer({ isOpen, onClose }) {
         return
       }
 
-      // 4. Todo disponible: construir enlace y abrir WhatsApp
+      // 5. All valid & in stock -> build and open WhatsApp URL
       const url = buildWhatsAppOrderUrl({
         whatsappNumber: store.whatsappNumber,
         storeName: store.name,
         items,
         deliveryType,
-        customerName,
-        address,
+        customerName: customerName.trim(),
+        address: isDelivery ? address.trim() : '',
         paymentMethod,
         subtotal,
         deliveryFee,
@@ -167,6 +266,29 @@ export function CartDrawer({ isOpen, onClose }) {
       setCheckingStock(false)
     }
   }
+
+  const closedNoticeBox = isStoreClosed && (
+    <div
+      role="status"
+      className="rounded-2xl border border-red-200 bg-red-50 p-4 text-red-950 flex items-start gap-3"
+    >
+      <Clock className="h-5 w-5 text-red-600 shrink-0 mt-0.5" />
+      <div className="min-w-0">
+        <p className="text-sm font-bold leading-snug">
+          El local se encuentra cerrado en este momento
+        </p>
+        <p className="text-xs text-red-900/80 mt-1">
+          Puedes seguir explorando el menú, pero no es posible enviar pedidos
+          hasta nuestra próxima apertura.
+        </p>
+        {store.schedule && (
+          <p className="text-xs font-semibold text-red-950 mt-1.5">
+            Horario de atención: {store.schedule}
+          </p>
+        )}
+      </div>
+    </div>
+  )
 
   const stockAlertBox = stockIssues.length > 0 && (
     <div
@@ -254,9 +376,10 @@ export function CartDrawer({ isOpen, onClose }) {
           </div>
         </div>
 
-        {/* Empty State (also displays stock alert if the last item just sold out) */}
+        {/* Empty State */}
         {items.length === 0 ? (
           <div className="p-6 sm:p-8 space-y-5 overflow-y-auto">
+            {closedNoticeBox}
             {stockAlertBox}
 
             <div className="py-4 text-center space-y-3">
@@ -289,6 +412,7 @@ export function CartDrawer({ isOpen, onClose }) {
         ) : (
           <form onSubmit={handleCheckout} className="flex flex-col flex-1 min-h-0">
             <div className="overflow-y-auto flex-1 p-5 space-y-5">
+              {closedNoticeBox}
               {stockAlertBox}
 
               {/* Cart Items */}
@@ -368,50 +492,79 @@ export function CartDrawer({ isOpen, onClose }) {
                 ))}
               </div>
 
-              {/* Delivery vs Pickup */}
+              {/* Delivery vs Pickup (only shows modes enabled by admin) */}
               <div>
                 <p className="text-xs font-bold uppercase tracking-wider opacity-60 mb-2">
                   Modalidad de entrega
                 </p>
-                <div className="grid grid-cols-2 gap-2.5">
-                  {[
-                    { id: 'delivery', label: 'Delivery', icon: Bike },
-                    { id: 'pickup', label: 'Retiro en tienda', icon: Store },
-                  ].map((option) => {
-                    const Icon = option.icon
-                    const active = deliveryType === option.id
-                    return (
-                      <button
-                        key={option.id}
-                        type="button"
-                        onClick={() => {
-                          setDeliveryType(option.id)
-                          setError('')
-                        }}
-                        className={`flex items-center justify-center gap-2 py-2.5 px-3 text-sm font-semibold border transition-all cursor-pointer ${shapeClasses.button}`}
-                        style={
-                          active
-                            ? {
-                                backgroundColor: theme.primaryColor,
-                                color: primaryText,
-                                borderColor: theme.primaryColor,
-                              }
-                            : {
-                                backgroundColor: theme.cardBgColor,
-                                color: theme.textColor,
-                                borderColor: 'rgba(0,0,0,0.1)',
-                              }
-                        }
-                      >
-                        <Icon className="h-4 w-4" />
-                        <span>{option.label}</span>
-                      </button>
-                    )
-                  })}
-                </div>
+                {deliveryEnabled && pickupEnabled ? (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {[
+                      { id: 'delivery', label: 'Delivery', icon: Bike },
+                      { id: 'pickup', label: 'Retiro en tienda', icon: Store },
+                    ].map((option) => {
+                      const Icon = option.icon
+                      const active = deliveryType === option.id
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedDeliveryType(option.id)
+                            setAddressError('')
+                            setError('')
+                          }}
+                          className={`flex items-center justify-center gap-2 py-2.5 px-3 text-sm font-semibold border transition-all cursor-pointer ${shapeClasses.button}`}
+                          style={
+                            active
+                              ? {
+                                  backgroundColor: theme.primaryColor,
+                                  color: primaryText,
+                                  borderColor: theme.primaryColor,
+                                }
+                              : {
+                                  backgroundColor: theme.cardBgColor,
+                                  color: theme.textColor,
+                                  borderColor: 'rgba(0,0,0,0.1)',
+                                }
+                          }
+                        >
+                          <Icon className="h-4 w-4" />
+                          <span>{option.label}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <div
+                    className={`flex items-center gap-2 py-2.5 px-3.5 text-sm font-semibold border border-black/10 ${shapeClasses.button}`}
+                    style={{
+                      backgroundColor: theme.cardBgColor,
+                      color: theme.textColor,
+                    }}
+                  >
+                    {isDelivery ? (
+                      <>
+                        <Bike
+                          className="h-4 w-4"
+                          style={{ color: theme.primaryColor }}
+                        />
+                        <span>Delivery (Envío a domicilio)</span>
+                      </>
+                    ) : (
+                      <>
+                        <Store
+                          className="h-4 w-4"
+                          style={{ color: theme.primaryColor }}
+                        />
+                        <span>Retiro en tienda</span>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
 
-              {/* Customer details */}
+              {/* Customer details with strict validation */}
               <div className="space-y-3">
                 <p className="text-xs font-bold uppercase tracking-wider opacity-60">
                   Tus datos
@@ -428,20 +581,29 @@ export function CartDrawer({ isOpen, onClose }) {
                     id="checkout-name"
                     type="text"
                     value={customerName}
-                    onChange={(e) => {
-                      setCustomerName(e.target.value)
-                      if (error) setError('')
+                    onChange={handleNameChange}
+                    onBlur={() => {
+                      if (customerName) {
+                        setNameError(validateCustomerName(customerName))
+                      }
                     }}
                     placeholder="Ej. María Fernanda López"
-                    className={`w-full px-3.5 py-2.5 text-sm border border-black/12 outline-none focus:ring-2 ${
+                    className={`w-full px-3.5 py-2.5 text-sm border outline-none focus:ring-2 ${
                       theme.cardShape === 'square' ? 'rounded-none' : 'rounded-xl'
-                    }`}
+                    } ${nameError ? 'border-red-500' : 'border-black/12'}`}
                     style={{
                       backgroundColor: theme.cardBgColor,
                       color: theme.textColor,
-                      '--tw-ring-color': theme.primaryColor,
+                      '--tw-ring-color': nameError
+                        ? '#EF4444'
+                        : theme.primaryColor,
                     }}
                   />
+                  {nameError && (
+                    <p className="mt-1 text-xs font-semibold text-red-600">
+                      {nameError}
+                    </p>
+                  )}
                 </div>
 
                 {isDelivery && (
@@ -456,39 +618,48 @@ export function CartDrawer({ isOpen, onClose }) {
                       id="checkout-address"
                       rows={2}
                       value={address}
-                      onChange={(e) => {
-                        setAddress(e.target.value)
-                        if (error) setError('')
+                      onChange={handleAddressChange}
+                      onBlur={() => {
+                        if (address) {
+                          setAddressError(validateDeliveryAddress(address))
+                        }
                       }}
                       placeholder="Ej. Urb. Los Palos Grandes, Av. 3, Edif. Ávila, Apto 4B"
-                      className={`w-full px-3.5 py-2.5 text-sm border border-black/12 outline-none resize-none focus:ring-2 ${
+                      className={`w-full px-3.5 py-2.5 text-sm border outline-none resize-none focus:ring-2 ${
                         theme.cardShape === 'square'
                           ? 'rounded-none'
                           : 'rounded-xl'
-                      }`}
+                      } ${addressError ? 'border-red-500' : 'border-black/12'}`}
                       style={{
                         backgroundColor: theme.cardBgColor,
                         color: theme.textColor,
-                        '--tw-ring-color': theme.primaryColor,
+                        '--tw-ring-color': addressError
+                          ? '#EF4444'
+                          : theme.primaryColor,
                       }}
                     />
+                    {addressError && (
+                      <p className="mt-1 text-xs font-semibold text-red-600">
+                        {addressError}
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
 
-              {/* Payment Method */}
+              {/* Dynamic Payment Methods configured from /admin */}
               <div>
                 <p className="text-xs font-bold uppercase tracking-wider opacity-60 mb-2">
                   Método de pago
                 </p>
                 <div className="grid grid-cols-2 gap-2">
-                  {PAYMENT_METHODS.map((method) => {
+                  {availablePaymentMethods.map((method) => {
                     const active = paymentMethod === method
                     return (
                       <button
                         key={method}
                         type="button"
-                        onClick={() => setPaymentMethod(method)}
+                        onClick={() => setSelectedPaymentMethod(method)}
                         className={`py-2.5 px-3 text-xs sm:text-sm font-semibold border transition-all cursor-pointer ${shapeClasses.button}`}
                         style={
                           active
@@ -553,14 +724,19 @@ export function CartDrawer({ isOpen, onClose }) {
             >
               <button
                 type="submit"
-                disabled={checkingStock}
-                className={`w-full py-3.5 px-4 font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-transform active:scale-[0.98] disabled:opacity-70 cursor-pointer ${shapeClasses.button}`}
+                disabled={checkingStock || isStoreClosed}
+                className={`w-full py-3.5 px-4 font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-transform active:scale-[0.98] disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer ${shapeClasses.button}`}
                 style={{
-                  backgroundColor: '#16A34A',
+                  backgroundColor: isStoreClosed ? '#78716C' : '#16A34A',
                   color: '#FFFFFF',
                 }}
               >
-                {checkingStock ? (
+                {isStoreClosed ? (
+                  <>
+                    <Clock className="h-5 w-5" />
+                    <span>Local cerrado — Pedidos pausados</span>
+                  </>
+                ) : checkingStock ? (
                   <>
                     <Loader2 className="h-5 w-5 animate-spin" />
                     <span>Verificando disponibilidad...</span>

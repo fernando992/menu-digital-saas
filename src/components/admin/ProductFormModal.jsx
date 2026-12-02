@@ -152,7 +152,7 @@ export function ProductFormModal({
             {/* Image upload + immediate preview */}
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-stone-500 mb-2">
-                Foto del plato (se optimiza a .webp máx. 1000px)
+                Foto del plato (se optimiza a .webp máx. 800px)
               </label>
               <div className="bg-white rounded-2xl border border-stone-200 p-3 space-y-3">
                 <div className="relative h-44 w-full rounded-xl overflow-hidden bg-stone-100 flex items-center justify-center">

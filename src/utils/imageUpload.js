@@ -5,12 +5,12 @@ import {
 } from '../lib/supabase'
 
 /**
- * Redimensiona una imagen en el navegador usando Canvas a un máximo de 1000px de ancho
- * manteniendo su proporción original y la comprime en formato .webp ultraligero.
+ * Redimensiona una imagen en el navegador usando Canvas a un máximo de 800px de ancho
+ * manteniendo su proporción original y la comprime en formato .webp (calidad 0.80).
  */
 export function compressImageToWebp(
   file,
-  { maxWidth = 1000, quality = 0.82 } = {},
+  { maxWidth = 800, quality = 0.8 } = {},
 ) {
   return new Promise((resolve, reject) => {
     if (!file || !file.type.startsWith('image/')) {
@@ -74,14 +74,15 @@ function blobToDataUrl(blob) {
 }
 
 /**
- * Comprime la imagen a .webp (máx. 1000px de ancho) y la sube al bucket público
- * 'menu-images' en Supabase Storage, retornando su URL pública lista para guardar.
+ * Comprime la imagen a .webp (máx. 800px de ancho, calidad 0.80) y la sube al bucket público
+ * 'menu-images' en Supabase Storage con caché de 1 año (cacheControl: '31536000'),
+ * retornando su URL pública lista para guardar.
  * Si Supabase aún no está configurado en .env, retorna un Data URL .webp local.
  */
 export async function uploadMenuImage(file, folder = 'products') {
   const { blob } = await compressImageToWebp(file, {
-    maxWidth: 1000,
-    quality: 0.82,
+    maxWidth: 800,
+    quality: 0.8,
   })
 
   if (!isSupabaseConfigured || !supabase) {

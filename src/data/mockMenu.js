@@ -65,6 +65,9 @@ export const DEFAULT_STORE = {
   whatsappNumber: '584121234567',
   deliveryFee: 3.0,
   instagram: '@brasaygrano',
+  deliveryEnabled: true,
+  pickupEnabled: true,
+  paymentMethods: ['Pago Móvil', 'Zelle', 'Efectivo', 'Binance'],
 }
 
 export const DEFAULT_CATEGORIES = [

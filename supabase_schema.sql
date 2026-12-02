@@ -37,6 +37,9 @@ create table if not exists public.store_settings (
   map_url text not null default 'https://maps.google.com/?q=Las+Mercedes+Caracas',
   delivery_fee numeric(10, 2) not null default 3.00 check (delivery_fee >= 0),
   instagram text not null default '@brasaygrano',
+  delivery_enabled boolean not null default true,
+  pickup_enabled boolean not null default true,
+  payment_methods jsonb not null default '["Pago Móvil", "Zelle", "Efectivo", "Binance"]'::jsonb check (jsonb_typeof(payment_methods) = 'array'),
   -- Tema visual y distribución
   primary_color text not null default '#EA580C',
   bg_color text not null default '#FAF8F5',
@@ -46,6 +49,14 @@ create table if not exists public.store_settings (
   card_layout text not null default 'list-compact' check (card_layout in ('list-compact', 'grid-2', 'hero-large')),
   updated_at timestamptz not null default now()
 );
+
+-- Migración idempotente para bases de datos existentes
+alter table public.store_settings
+  add column if not exists delivery_enabled boolean not null default true;
+alter table public.store_settings
+  add column if not exists pickup_enabled boolean not null default true;
+alter table public.store_settings
+  add column if not exists payment_methods jsonb not null default '["Pago Móvil", "Zelle", "Efectivo", "Binance"]'::jsonb;
 
 drop trigger if exists trg_store_settings_updated_at on public.store_settings;
 create trigger trg_store_settings_updated_at

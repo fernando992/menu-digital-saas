@@ -1,10 +1,18 @@
 import { useRef, useState } from 'react'
 import {
+  Bike,
+  Check,
+  CreditCard,
   Download,
   KeyRound,
+  Pencil,
+  Plus,
   Save,
   ShieldCheck,
+  Store,
+  Trash2,
   Upload,
+  X,
 } from 'lucide-react'
 import { useTheme } from '../../context/ThemeContext'
 
@@ -30,7 +38,17 @@ export function AdminStoreTab({ onNotify }) {
     mapUrl: store.mapUrl || '',
     deliveryFee: String(store.deliveryFee ?? 0),
     instagram: store.instagram || '',
+    deliveryEnabled: store.deliveryEnabled !== false,
+    pickupEnabled: store.pickupEnabled !== false,
+    paymentMethods:
+      Array.isArray(store.paymentMethods) && store.paymentMethods.length > 0
+        ? store.paymentMethods
+        : ['Pago Móvil', 'Zelle', 'Efectivo', 'Binance'],
   })
+
+  const [newMethod, setNewMethod] = useState('')
+  const [editingMethodIdx, setEditingMethodIdx] = useState(null)
+  const [editingMethodValue, setEditingMethodValue] = useState('')
 
   const [newPassword, setNewPassword] = useState(
     isSupabaseConfigured ? '' : adminPassword,
@@ -40,8 +58,78 @@ export function AdminStoreTab({ onNotify }) {
   const [restoreError, setRestoreError] = useState('')
   const fileInputRef = useRef(null)
 
+  const handleToggleDelivery = () => {
+    setForm((prev) => {
+      if (prev.deliveryEnabled && !prev.pickupEnabled) {
+        onNotify('Debes mantener al menos una modalidad de entrega activa', 'error')
+        return prev
+      }
+      return { ...prev, deliveryEnabled: !prev.deliveryEnabled }
+    })
+  }
+
+  const handleTogglePickup = () => {
+    setForm((prev) => {
+      if (prev.pickupEnabled && !prev.deliveryEnabled) {
+        onNotify('Debes mantener al menos una modalidad de entrega activa', 'error')
+        return prev
+      }
+      return { ...prev, pickupEnabled: !prev.pickupEnabled }
+    })
+  }
+
+  const handleAddPaymentMethod = () => {
+    const trimmed = newMethod.trim()
+    if (!trimmed) return
+    const exists = form.paymentMethods.some(
+      (m) => m.toLowerCase() === trimmed.toLowerCase(),
+    )
+    if (exists) {
+      onNotify('Ese método de pago ya está en la lista', 'error')
+      return
+    }
+    setForm((prev) => ({
+      ...prev,
+      paymentMethods: [...prev.paymentMethods, trimmed],
+    }))
+    setNewMethod('')
+  }
+
+  const handleSaveEditMethod = (idx) => {
+    const trimmed = editingMethodValue.trim()
+    if (!trimmed) return
+    setForm((prev) => ({
+      ...prev,
+      paymentMethods: prev.paymentMethods.map((m, i) =>
+        i === idx ? trimmed : m,
+      ),
+    }))
+    setEditingMethodIdx(null)
+    setEditingMethodValue('')
+  }
+
+  const handleRemovePaymentMethod = (idx) => {
+    if (form.paymentMethods.length <= 1) {
+      onNotify('Debe quedar al menos un método de pago activo', 'error')
+      return
+    }
+    setForm((prev) => ({
+      ...prev,
+      paymentMethods: prev.paymentMethods.filter((_, i) => i !== idx),
+    }))
+    if (editingMethodIdx === idx) {
+      setEditingMethodIdx(null)
+      setEditingMethodValue('')
+    }
+  }
+
   const handleSaveStore = async (e) => {
     e.preventDefault()
+    if (form.paymentMethods.length === 0) {
+      onNotify('Agrega al menos un método de pago antes de guardar', 'error')
+      return
+    }
+
     setSaving(true)
     try {
       await updateStore({
@@ -49,6 +137,9 @@ export function AdminStoreTab({ onNotify }) {
         name: form.name.trim() || 'Mi Restaurante',
         whatsappNumber: form.whatsappNumber.replace(/\D/g, ''),
         deliveryFee: Math.max(0, Number(form.deliveryFee) || 0),
+        deliveryEnabled: Boolean(form.deliveryEnabled),
+        pickupEnabled: Boolean(form.pickupEnabled),
+        paymentMethods: form.paymentMethods,
       })
 
       if (newPassword.trim()) {
@@ -107,6 +198,13 @@ export function AdminStoreTab({ onNotify }) {
           mapUrl: parsed.store?.mapUrl || '',
           deliveryFee: String(parsed.store?.deliveryFee ?? 0),
           instagram: parsed.store?.instagram || '',
+          deliveryEnabled: parsed.store?.deliveryEnabled !== false,
+          pickupEnabled: parsed.store?.pickupEnabled !== false,
+          paymentMethods:
+            Array.isArray(parsed.store?.paymentMethods) &&
+            parsed.store.paymentMethods.length > 0
+              ? parsed.store.paymentMethods
+              : ['Pago Móvil', 'Zelle', 'Efectivo', 'Binance'],
         })
         onNotify('Respaldo restaurado y sincronizado con éxito')
       } catch (err) {
@@ -132,8 +230,8 @@ export function AdminStoreTab({ onNotify }) {
             </p>
             <p className="text-xs text-stone-500 mt-0.5">
               {form.isOpen
-                ? 'Tus clientes ven el badge verde “Abierto ahora”'
-                : 'Tus clientes ven el badge rojo “Cerrado”'}
+                ? 'Clientes pueden enviar pedidos por WhatsApp normalmente'
+                : 'El menú sigue visible, pero el envío de pedidos queda bloqueado'}
             </p>
           </div>
           <button
@@ -149,6 +247,190 @@ export function AdminStoreTab({ onNotify }) {
           >
             {form.isOpen ? '🟢 Abierto' : '🔴 Cerrado'}
           </button>
+        </section>
+
+        {/* Delivery & Pickup Configurable Modes */}
+        <section className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3.5">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-stone-500">
+            Modalidades de Entrega
+          </h2>
+
+          <div className="divide-y divide-stone-100">
+            {/* Delivery Switch */}
+            <div className="py-2.5 first:pt-0 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="h-9 w-9 rounded-xl bg-orange-50 text-[#EA580C] flex items-center justify-center shrink-0">
+                  <Bike className="h-4 w-4" />
+                </span>
+                <div>
+                  <p className="text-sm font-semibold text-stone-900">
+                    Delivery (Envío a domicilio)
+                  </p>
+                  <p className="text-xs text-stone-500">
+                    Solicita dirección de entrega y suma la tarifa de envío
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={form.deliveryEnabled}
+                onClick={handleToggleDelivery}
+                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer shrink-0 ${
+                  form.deliveryEnabled ? 'bg-emerald-500' : 'bg-stone-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                    form.deliveryEnabled ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {/* Pickup Switch */}
+            <div className="py-2.5 last:pb-0 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="h-9 w-9 rounded-xl bg-stone-100 text-stone-700 flex items-center justify-center shrink-0">
+                  <Store className="h-4 w-4" />
+                </span>
+                <div>
+                  <p className="text-sm font-semibold text-stone-900">
+                    Retiro en tienda (Pickup)
+                  </p>
+                  <p className="text-xs text-stone-500">
+                    El cliente pasa a recoger su pedido directo por el local
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={form.pickupEnabled}
+                onClick={handleTogglePickup}
+                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer shrink-0 ${
+                  form.pickupEnabled ? 'bg-emerald-500' : 'bg-stone-300'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform ${
+                    form.pickupEnabled ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Configurable Payment Methods */}
+        <section className="bg-white rounded-2xl border border-stone-200 p-4 space-y-3.5">
+          <div className="flex items-center gap-2">
+            <CreditCard className="h-4 w-4 text-stone-500" />
+            <h2 className="text-xs font-bold uppercase tracking-wider text-stone-500">
+              Métodos de Pago Aceptados
+            </h2>
+          </div>
+
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={newMethod}
+              onChange={(e) => setNewMethod(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  handleAddPaymentMethod()
+                }
+              }}
+              placeholder="Ej. Pago Móvil, Zelle, Efectivo, Cashea..."
+              className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-stone-200 text-sm outline-none focus:ring-2 focus:ring-orange-600 focus:bg-white"
+            />
+            <button
+              type="button"
+              onClick={handleAddPaymentMethod}
+              className="px-3.5 py-2.5 rounded-xl bg-stone-900 hover:bg-stone-800 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Añadir</span>
+            </button>
+          </div>
+
+          <ul className="divide-y divide-stone-100">
+            {form.paymentMethods.map((method, idx) => {
+              const isEditing = editingMethodIdx === idx
+              return (
+                <li
+                  key={`${method}-${idx}`}
+                  className="py-2 flex items-center justify-between gap-2 text-sm"
+                >
+                  {isEditing ? (
+                    <div className="flex-1 flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={editingMethodValue}
+                        onChange={(e) => setEditingMethodValue(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            handleSaveEditMethod(idx)
+                          }
+                          if (e.key === 'Escape') {
+                            setEditingMethodIdx(null)
+                          }
+                        }}
+                        autoFocus
+                        className="flex-1 px-3 py-1.5 rounded-lg border border-orange-500 text-sm outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleSaveEditMethod(idx)}
+                        className="p-1.5 rounded-lg bg-emerald-600 text-white cursor-pointer"
+                        aria-label="Guardar método"
+                      >
+                        <Check className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingMethodIdx(null)}
+                        className="p-1.5 rounded-lg bg-stone-100 text-stone-600 cursor-pointer"
+                        aria-label="Cancelar"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="font-medium text-stone-800 truncate">
+                        {method}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMethodIdx(idx)
+                            setEditingMethodValue(method)
+                          }}
+                          className="p-1.5 rounded-lg text-stone-500 hover:text-stone-900 hover:bg-stone-100 cursor-pointer"
+                          aria-label={`Editar ${method}`}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePaymentMethod(idx)}
+                          disabled={form.paymentMethods.length <= 1}
+                          className="p-1.5 rounded-lg text-stone-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-30 cursor-pointer disabled:cursor-default"
+                          aria-label={`Eliminar ${method}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
         </section>
 
         {/* Store Details */}
@@ -207,7 +489,7 @@ export function AdminStoreTab({ onNotify }) {
               </span>
             </div>
 
-            <div>
+            <div className={form.deliveryEnabled ? '' : 'opacity-50'}>
               <label className="block text-xs font-semibold text-stone-700 mb-1">
                 Costo de Delivery ($)
               </label>
@@ -215,11 +497,12 @@ export function AdminStoreTab({ onNotify }) {
                 type="number"
                 step="0.01"
                 min="0"
+                disabled={!form.deliveryEnabled}
                 value={form.deliveryFee}
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, deliveryFee: e.target.value }))
                 }
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-stone-200 text-sm outline-none focus:ring-2 focus:ring-orange-600 focus:bg-white"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF8F5] border border-stone-200 text-sm outline-none focus:ring-2 focus:ring-orange-600 focus:bg-white disabled:cursor-not-allowed"
               />
             </div>
 

@@ -75,6 +75,14 @@ function loadCachedState() {
   }
 }
 
+function normalizePaymentMethods(list) {
+  if (!Array.isArray(list)) return DEFAULT_STORE.paymentMethods
+  const cleaned = list
+    .map((m) => String(m || '').trim())
+    .filter(Boolean)
+  return cleaned.length > 0 ? cleaned : DEFAULT_STORE.paymentMethods
+}
+
 function mapSettingsRowToState(row) {
   return {
     theme: {
@@ -98,6 +106,9 @@ function mapSettingsRowToState(row) {
       mapUrl: row.map_url ?? DEFAULT_STORE.mapUrl,
       deliveryFee: Number(row.delivery_fee ?? DEFAULT_STORE.deliveryFee),
       instagram: row.instagram ?? DEFAULT_STORE.instagram,
+      deliveryEnabled: row.delivery_enabled ?? DEFAULT_STORE.deliveryEnabled,
+      pickupEnabled: row.pickup_enabled ?? DEFAULT_STORE.pickupEnabled,
+      paymentMethods: normalizePaymentMethods(row.payment_methods),
     },
   }
 }
@@ -117,6 +128,9 @@ function mapStateToSettingsRow(theme, store) {
     map_url: store.mapUrl,
     delivery_fee: Number(store.deliveryFee || 0),
     instagram: store.instagram,
+    delivery_enabled: store.deliveryEnabled !== false,
+    pickup_enabled: store.pickupEnabled !== false,
+    payment_methods: normalizePaymentMethods(store.paymentMethods),
     primary_color: theme.primaryColor,
     bg_color: theme.bgColor,
     card_bg_color: theme.cardBgColor,
